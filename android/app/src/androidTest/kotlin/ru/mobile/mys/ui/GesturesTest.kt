@@ -4,7 +4,11 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.ExifInterface
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.getValue
@@ -13,11 +17,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlin.test.assertEquals
@@ -41,6 +49,24 @@ class GesturesTest {
             assertEquals(i + 1, replies)
             assertEquals(0.dp, compose.onNodeWithTag("m").getUnclippedBoundsInRoot().left)
         }
+    }
+
+    @Test fun tapOutsideFieldClosesKeyboard() {
+        compose.setContent {
+            MysTheme(true) {
+                Column(Modifier.fillMaxSize().closesKeyboard()) {
+                    BrutalField("", {}, "", tag = "field")
+                    Box(Modifier.keepsKeyboard().size(60.dp).testTag("send").clickable {})
+                    Box(Modifier.size(200.dp).testTag("photo").clickable {})
+                }
+            }
+        }
+        compose.onNodeWithTag("field").performClick().assertIsFocused()
+        compose.onNodeWithTag("send").performClick()
+        compose.onNodeWithTag("photo").performTouchInput { swipeUp() }
+        compose.onNodeWithTag("field").assertIsFocused()
+        compose.onNodeWithTag("photo").performClick()
+        compose.onNodeWithTag("field").assertIsNotFocused()
     }
 
     /** Снимок, повёрнутый отметкой камеры, показываем так, как его держали. */

@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
@@ -186,7 +187,8 @@ fun ChatScreen(conversationId: Long, mode: String, onBack: (() -> Unit)?, onOpen
     BackHandler(selected != null) { selected = null }
 
     Box(Modifier.fillMaxSize().background(c.sheet)) {
-        Column(Modifier.fillMaxSize()) {
+        // Только переписка: меню и просмотр фото поверх неё от клавиатуры не двигаются
+        Column(Modifier.fillMaxSize().imePadding()) {
             val shownTitle = meta?.title ?: title.ifEmpty { if (p2p) "Канал" else "Комната" }
             if (selected != null) Row(
                 Modifier.fillMaxWidth().background(c.tint).underline(c.ink).height(62.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,

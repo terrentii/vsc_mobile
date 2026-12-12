@@ -160,7 +160,7 @@ class BleMesh(private val ctx: Context, private val node: MeshNode, private val 
             // клиент подписался на TX — провод готов
             val wire = ServerWire(device).apply { mtu = pendingMtu[device.address] ?: 23 }
             serverWires[device.address] = wire
-            scope.launch { runCatching { node.serve(wire) }; wire.shut() }
+            scope.launch { runCatching { node.serve(wire, near = true) }; wire.shut() }
         }
 
         override fun onCharacteristicWriteRequest(
@@ -245,7 +245,7 @@ class BleMesh(private val ctx: Context, private val node: MeshNode, private val 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             val w = wire ?: return
             if (status != BluetoothGatt.GATT_SUCCESS) { w.shut(); return }
-            scope.launch { runCatching { node.serve(w) }; w.shut() }
+            scope.launch { runCatching { node.serve(w, near = true) }; w.shut() }
         }
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {

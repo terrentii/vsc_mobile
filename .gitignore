@@ -8,6 +8,7 @@ server/data/
 .venv/
 screens/
 device-tests.log
+logcat.txt
 server.log
 android/local.properties
 *.jks

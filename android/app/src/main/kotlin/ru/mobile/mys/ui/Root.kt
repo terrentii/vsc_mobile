@@ -69,7 +69,7 @@ private sealed interface Screen {
 
 @Composable
 fun Root() {
-    Box(Modifier.fillMaxSize().background(colors.bar).systemBarsPadding().imePadding()) {
+    Box(Modifier.fillMaxSize().background(colors.bar).systemBarsPadding().closesKeyboard()) {
         var tried by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
             withContext(Dispatchers.IO) { AppGraph.openWithoutPin() }
@@ -79,7 +79,7 @@ fun Root() {
         if (tried || AppGraph.vault != null) {
             Crossfade(AppGraph.vault == null, label = "lock") { locked -> if (locked) UnlockScreen() else Unlocked() }
         }
-        ErrorBanner(Modifier.align(Alignment.BottomCenter))
+        ErrorBanner(Modifier.align(Alignment.BottomCenter).imePadding())
     }
 }
 
@@ -107,8 +107,10 @@ private fun Unlocked() {
         if (AppGraph.screenshots) window?.clearFlags(secure) else window?.addFlags(secure)
         onDispose { window?.addFlags(secure) }
     }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     LaunchedEffect(AppGraph.opening) {
         val id = AppGraph.opening ?: return@LaunchedEffect
+        focus.clearFocus()
         AppGraph.opening = null
         withContext(Dispatchers.IO) { AppGraph.vault?.conversations?.get(id) }?.let { screen = Screen.Chat(id, it.mode) }
     }

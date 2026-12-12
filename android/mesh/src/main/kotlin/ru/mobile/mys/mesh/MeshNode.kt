@@ -76,6 +76,8 @@ class MeshNode(private val crypto: LinkCrypto, val config: MeshConfig = MeshConf
     private val random = SecureRandom()
     private val links = HashMap<Int, Link>()
     private val rreqBuckets = HashMap<Int, Bucket>()
+    /** Соседи по радио (Bluetooth, Wi-Fi Direct), а не через интернет. */
+    private val radio = HashSet<Int>()
     private var nextId = 1
     private val seen = LinkedHashMap<Key, Pair<Int?, Long>>()
     internal val routes = HashMap<Key, Route>()
@@ -98,11 +100,12 @@ class MeshNode(private val crypto: LinkCrypto, val config: MeshConfig = MeshConf
 
     // -- соседи
 
-    suspend fun attach(wire: Wire): Int {
+    suspend fun attach(wire: Wire, near: Boolean = false): Int {
         val link = Link.open(wire, crypto)
         return withContext(ctx) {
             val id = nextId++
             links[id] = link
+            if (near) radio += id
             rreqBuckets[id] = Bucket(config.rreqRate)
             closed[id] = CompletableDeferred()
             scope.launch { readLoop(id, link) }
@@ -115,8 +118,8 @@ class MeshNode(private val crypto: LinkCrypto, val config: MeshConfig = MeshConf
     }
 
     /** Подключить провод и держать, пока линк жив (менеджеры связи, серверы). */
-    suspend fun serve(wire: Wire) {
-        val id = attach(wire)
+    suspend fun serve(wire: Wire, near: Boolean = false) {
+        val id = attach(wire, near)
         val done = withContext(ctx) { closed[id] } ?: return
         done.await()
     }
@@ -144,13 +147,14 @@ class MeshNode(private val crypto: LinkCrypto, val config: MeshConfig = MeshConf
 
     // -- поиск собеседника
 
-    suspend fun find(key: ByteArray, timeoutMs: Long): Pair<MeshRole, MeshTransport> = withContext(ctx) {
+    /** [near] — только среди тех, кто рядом по радио: без пересылки через других и без интернета. */
+    suspend fun find(key: ByteArray, timeoutMs: Long, near: Boolean = false): Pair<MeshRole, MeshTransport> = withContext(ctx) {
         val hour = hourOf(config.clock())
         val cur = tagForHour(key, hour)
         val s = Search(listOf(cur, tagForHour(key, hour - 1)), bytes(NONCE_LEN))
         s.tags.forEach { byTag[it.k] = s }
         ensureSweeper()
-        val asker = scope.launch { ask(s, cur) }
+        val asker = scope.launch { if (near) askNear(s, cur) else ask(s, cur) }
         try {
             withTimeout(timeoutMs) { s.result.await() }
         } finally {
@@ -166,6 +170,24 @@ class MeshNode(private val crypto: LinkCrypto, val config: MeshConfig = MeshConf
             remember(rid, null)
             byReq[rid.k] = s
             broadcast(Packet.rreq(rid, tag, s.nonce, config.ttlMax).encode(), exclude = null)
+            delay(config.rreqRetryMs)
+        }
+    }
+
+    /** Поиск длится всю сессию, поэтому радио бережём: сразу — новых соседей, остальных — изредка. */
+    private suspend fun askNear(s: Search, tag: ByteArray) {
+        var asked = emptySet<Int>()
+        var turn = 0
+        while (!s.result.isCompleted) {
+            val now = radio.toSet()
+            val targets = if (turn++ % 6 == 0) now else now - asked
+            asked = now
+            if (targets.isNotEmpty()) {
+                val rid = bytes(ID_LEN)
+                remember(rid, null)
+                byReq[rid.k] = s
+                for (id in targets) sendTo(id, Packet.rreq(rid, tag, s.nonce, 1).encode())
+            }
             delay(config.rreqRetryMs)
         }
     }
@@ -270,6 +292,7 @@ class MeshNode(private val crypto: LinkCrypto, val config: MeshConfig = MeshConf
     private suspend fun dropNeighbor(id: Int) {
         val link = links.remove(id)
         rreqBuckets.remove(id)
+        radio -= id
         closed.remove(id)?.complete(Unit)
         link?.close()
         for ((rid, r) in routes.entries.toList()) {

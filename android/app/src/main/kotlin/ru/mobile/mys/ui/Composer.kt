@@ -139,7 +139,7 @@ internal fun Composer(s: ComposerState, p2p: Boolean, locked: Boolean, names: Ma
         val edit = s.editing
         s.reply?.let { last = (names[it.sender] ?: it.sender) to it.snippet }
         edit?.let { last = "Изменить сообщение" to preview(it) }
-        Row(Modifier.fillMaxWidth().background(c.paper2).overline(c.ink).padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+        Row(Modifier.keepsKeyboard().fillMaxWidth().background(c.paper2).overline(c.ink).padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(if (edit != null) Ico.Edit else Ico.Reply, color = c.blue)
             Column(Modifier.weight(1f)) {
@@ -151,7 +151,7 @@ internal fun Composer(s: ComposerState, p2p: Boolean, locked: Boolean, names: Ma
     }
     // Многострочный текст растёт вверх, кнопки остаются внизу
     Row(
-        Modifier.fillMaxWidth().background(panel).overline(c.ink).padding(10.dp),
+        Modifier.keepsKeyboard().fillMaxWidth().background(panel).overline(c.ink).padding(10.dp),
         verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         recorder?.let { rec ->

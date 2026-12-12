@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
@@ -73,7 +74,7 @@ fun UnlockScreen() {
         if (!creating && BiometricKey(dir).isEnabled()) biometricUnlock(activity) { error = it }
     }
     // По центру, но прокручивается: в альбомной ориентации клавиатура иначе закрывает кнопку
-    BoxWithConstraints(Modifier.fillMaxSize().background(c.sheet)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(c.sheet).imePadding()) {
       Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight), contentAlignment = Alignment.Center) {
         Column(
             Modifier.padding(20.dp).widthIn(max = MAX_CARD).fillMaxWidth().blockShadow(c.fill, offset = 8.dp).background(c.paper).border(2.dp, c.ink).padding(22.dp),

@@ -5,6 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import ru.mobile.mys.radio.BleMesh
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -16,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -246,6 +251,20 @@ fun P2PScreen(onBack: () -> Unit, onOpen: (Long) -> Unit, onMesh: () -> Unit, se
                     withContext(Dispatchers.Main) { onOpen(id) }
                 }
             })
+        NearOffer()
+    }
+}
+
+@Composable
+private fun NearOffer() {
+    var shown by remember { mutableStateOf(AppGraph.shouldAskNear()) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { AppGraph.startBle() }
+    if (!shown) return
+    fun answered() { shown = false; AppGraph.nearAnswered() }
+    Overlay("Связь рядом", onDismiss = ::answered) {
+        T("Когда собеседник рядом, сообщения P2P могут идти по Bluetooth, даже без интернета. Для этого телефону нужно разрешение искать устройства поблизости.", color = colors.muted)
+        if (Build.VERSION.SDK_INT < 31) T("Android назовёт его доступом к местоположению. Где вы находитесь, приложение не узнаёт.", color = colors.muted)
+        BrutalButton("Разрешить", Modifier.fillMaxWidth(), Variant.Primary) { answered(); ask.launch(BleMesh.permissions()) }
     }
 }
 
@@ -370,7 +389,7 @@ private fun LoginForm(onP2P: () -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(c.sheet).verticalScroll(rememberScrollState()).padding(20.dp), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().background(c.sheet).imePadding().verticalScroll(rememberScrollState()).padding(20.dp), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.padding(top = 12.dp).widthIn(max = MAX_CARD).fillMaxWidth().blockShadow(c.fill, offset = 8.dp).background(c.paper).border(2.dp, c.ink).padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Heading(if (creating) "Новый аккаунт" else "Вход")

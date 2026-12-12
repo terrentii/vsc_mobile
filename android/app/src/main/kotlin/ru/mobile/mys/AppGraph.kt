@@ -8,6 +8,11 @@ import ru.mobile.mys.mesh.WsWire
 import ru.mobile.mys.radio.BleMesh
 import okhttp3.OkHttpClient
 import android.content.Context
+import androidx.core.content.ContextCompat
+import android.content.IntentFilter
+import android.content.Intent
+import android.content.BroadcastReceiver
+import android.bluetooth.BluetoothAdapter
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,6 +65,7 @@ object AppGraph {
     /** Как узнавать о сообщениях в фоне: google, own или off. */
     const val K_BACKGROUND = "app.background"
     private const val K_ASKED_BATTERY = "app.asked_battery"
+    private const val K_ASKED_NEAR = "app.asked_near"
     const val K_AUTOLOCK = "app.autolock_min"
     const val K_NOTIFY_TEXT = "app.notify_text"
     const val K_SCREENSHOTS = "app.screenshots"
@@ -144,6 +150,15 @@ object AppGraph {
         app = ctx.applicationContext
         theme = prefs().getString("theme", null)
             ?: if (prefs().contains("dark")) (if (prefs().getBoolean("dark", true)) "dark" else "light") else "system" // до 0.4 был только флаг
+        // Bluetooth выключили и включили: прежние связи мертвы, поднимаем заново
+        ContextCompat.registerReceiver(app, object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                when (i.getIntExtra(BluetoothAdapter.EXTRA_STATE, 0)) {
+                    BluetoothAdapter.STATE_OFF -> { ble?.stop(); ble = null }
+                    BluetoothAdapter.STATE_ON -> startBle()
+                }
+            }
+        }, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     fun changeTheme(value: String) {
@@ -264,16 +279,23 @@ object AppGraph {
         net.start(scope)
         mesh = node
         meshNet = net
-        if (v.settings.get(K_MESH_BLE) != "0") startBle()
+        if (v.settings.get(K_MESH_BLE) != "0") ble = newBle(node)
         return node
     }
 
     /** Bluetooth-mesh (в фоне, пока жив процесс); без разрешений или с выключенным BT — молча нет. */
     fun startBle() {
         val node = mesh ?: return
-        if (ble != null || !BleMesh.hasPermissions(app)) return
-        ble = BleMesh(app, node, scope).takeIf { runCatching { it.start() }.getOrDefault(false) }
+        if (ble == null && setting(K_MESH_BLE, "1") == "1") ble = newBle(node)
     }
+
+    private fun newBle(node: MeshNode) =
+        if (!BleMesh.hasPermissions(app)) null else BleMesh(app, node, scope).takeIf { runCatching { it.start() }.getOrDefault(false) }
+
+    /** Без разрешения телефоны рядом друг друга не найдут. Спрашиваем один раз, когда открыли P2P. */
+    fun shouldAskNear() = mesh != null && setting(K_MESH_BLE, "1") == "1" && setting(K_ASKED_NEAR, "").isEmpty() && !BleMesh.hasPermissions(app)
+
+    fun nearAnswered() = setSetting(K_ASKED_NEAR, "1")
 
     fun setBle(on: Boolean) {
         setSetting(K_MESH_BLE, if (on) "1" else "0")

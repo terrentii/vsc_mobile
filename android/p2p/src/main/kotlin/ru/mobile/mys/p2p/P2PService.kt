@@ -5,7 +5,9 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -15,6 +17,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import ru.mobile.mys.crypto.Ristretto
+import ru.mobile.mys.mesh.MeshRole
+import ru.mobile.mys.mesh.tagKey
 
 /**
  * Медленному серверу (рукопожатие soufos.ru бывает 18–30 с) — 60 с на соединение; ping каждые 20 с держит NAT/прокси
@@ -25,6 +29,9 @@ fun defaultHttp(): OkHttpClient = OkHttpClient.Builder()
     .readTimeout(60, TimeUnit.SECONDS)
     .pingInterval(20, TimeUnit.SECONDS)
     .build()
+
+private const val NEAR_SEARCH_MS = 600_000L
+private const val NEAR_PAUSE_MS = 3_000L
 
 sealed interface P2PEvent {
     class Message(val conversationId: Long, val messageId: Long) : P2PEvent
@@ -55,6 +62,7 @@ class P2PService(
     private val sessions = ConcurrentHashMap<Long, Session>()
     private val roles = ConcurrentHashMap<Long, Role>()
     private val links = ConcurrentHashMap<Long, DirectLink>()
+    private val nears = ConcurrentHashMap<Long, Job>()
     private val _events = MutableSharedFlow<P2PEvent>(extraBufferCapacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** Сообщения уже в хранилище — события лишь будят UI. */
@@ -93,6 +101,7 @@ class P2PService(
 
     suspend fun stopSession(conversationId: Long) {
         roles.remove(conversationId)
+        nears.remove(conversationId)?.cancel()
         links.remove(conversationId)?.let { runCatching { it.close() } }
         sessions.remove(conversationId)?.let {
             it.close()
@@ -122,7 +131,7 @@ class P2PService(
                 onMessage = { mid -> _events.tryEmit(P2PEvent.Message(id, mid)) },
                 onDisconnect = { onDisconnect(id) },
                 onSignal = { json -> link?.onSignal(json) },
-                onDirectClosed = { _events.tryEmit(P2PEvent.Path(id, false)) },
+                onDirectClosed = { pathOf(id) },
             )
             sessions[id] = session
             roles[id] = p.role
@@ -131,10 +140,40 @@ class P2PService(
             if (p.role == Role.INITIATOR) runCatching { session.sendPrime() } // best-effort
             _events.tryEmit(P2PEvent.State(id, true))
             if (p.mesh) _events.tryEmit(P2PEvent.Path(id, direct = false, mesh = true))
+            else if (mesh != null) {
+                nears[id] = scope.launch { seekNear(id, session, result.sk, mesh) }
+                if (sessions[id] !== session) nears.remove(id)?.cancel() // успела оборваться
+            }
         } catch (e: Exception) {
             runCatching { transport?.close() }
             if (e !is CancellationException) _events.tryEmit(P2PEvent.Error(id, e))
             throw e
+        }
+    }
+
+    private fun pathOf(id: Long) {
+        val s = sessions[id] ?: return
+        _events.tryEmit(P2PEvent.Path(id, s.isDirect && !s.isNear, s.isNear))
+    }
+
+    /**
+     * Пока сессия жива, ищем собеседника рядом по радио: нашёлся — сообщения идут туда и
+     * переживут пропажу интернета. Прежние версии рядом не ищут, с ними всё как раньше.
+     */
+    private suspend fun seekNear(id: Long, session: Session, sk: ByteArray, mesh: ru.mobile.mys.mesh.MeshNode) {
+        while (sessions[id] === session) {
+            try {
+                val (role, route) = mesh.find(tagKey(sk), NEAR_SEARCH_MS, near = true)
+                val t = NearTransport.open(MeshPathTransport(route), sk, role == MeshRole.INITIATOR, scope)
+                val job = session.attachNear(t)
+                pathOf(id)
+                job.join()
+            } catch (e: TimeoutCancellationException) {
+                // метка поиска меняется каждый час — начинаем заново
+            } catch (e: TransportException) {
+                // отошёл, пока договаривались
+            }
+            delay(NEAR_PAUSE_MS)
         }
     }
 
@@ -152,7 +191,7 @@ class P2PService(
                 if (sessions[id] === session) {
                     session.attachDirect(t)
                     backoff = 10_000L
-                    _events.tryEmit(P2PEvent.Path(id, true))
+                    pathOf(id)
                 }
             },
             closed = {
@@ -166,6 +205,7 @@ class P2PService(
     }
 
     private fun onDisconnect(id: Long) {
+        nears.remove(id)?.cancel()
         links.remove(id)?.let { runCatching { it.close() } }
         if (sessions.remove(id) != null) {
             roles.remove(id)

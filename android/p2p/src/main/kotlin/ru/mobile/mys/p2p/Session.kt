@@ -31,6 +31,7 @@ class Session internal constructor(
     private val onMessage: (Long) -> Unit,
     private val onDisconnect: () -> Unit,
     private val onSignal: (String) -> Unit,
+    /** Прямой или ближний канал закрылся, а сессия жива. */
     private val onDirectClosed: () -> Unit,
 ) {
     private class PendingFile {
@@ -47,6 +48,9 @@ class Session internal constructor(
     /** Прямой канал (WebRTC), если открыт: отправка идёт по нему, приём — с обоих. */
     @Volatile private var direct: Transport? = null
     private var directJob: Job? = null
+    /** Собеседник рядом по радио. Сообщения идут так в первую очередь, файлы — только если других путей нет: радио медленное. */
+    @Volatile private var near: Transport? = null
+    private var nearJob: Job? = null
     @Volatile private var relayAlive = true
     private val disconnected = AtomicBoolean(false)
     private val outbox = ArrayDeque<kotlin.Pair<Long, ByteArray>>()
@@ -56,6 +60,7 @@ class Session internal constructor(
     val canSend: Boolean get() = state.cks != null
 
     val isDirect: Boolean get() = direct != null
+    val isNear: Boolean get() = near != null
 
     fun start(scope: CoroutineScope) {
         this.scope = scope
@@ -66,22 +71,33 @@ class Session internal constructor(
     fun attachDirect(t: Transport) {
         val old = direct
         direct = t
-        directJob = checkNotNull(scope) { "сессия не запущена" }.launch {
-            try {
-                while (true) handleFrame(t.recv())
-            } catch (e: TransportException) {
-                detachDirect(t)
-            }
-        }
+        directJob = listen(t)
         if (old != null) scope?.launch { runCatching { old.close() } }
     }
 
-    /** Прямой умер: сессия живёт на relay, а если и relay мёртв — разрыв. */
-    private suspend fun detachDirect(t: Transport) {
-        if (direct !== t) return
-        direct = null
+    /** → задача приёма: закончится вместе с каналом. */
+    fun attachNear(t: Transport): Job {
+        near = t
+        return listen(t).also { nearJob = it }
+    }
+
+    private fun listen(t: Transport) = checkNotNull(scope) { "сессия не запущена" }.launch {
+        try {
+            while (true) handleFrame(t.recv())
+        } catch (e: TransportException) {
+            detach(t)
+        }
+    }
+
+    /** Канал умер: сессия живёт на оставшихся, а если их нет — разрыв. */
+    private suspend fun detach(t: Transport) {
+        when {
+            direct === t -> direct = null
+            near === t -> near = null
+            else -> return
+        }
         runCatching { t.close() }
-        if (relayAlive) runCatching { onDirectClosed() } else disconnectOnce()
+        if (relayAlive || direct != null || near != null) runCatching { onDirectClosed() } else disconnectOnce()
     }
 
     private fun disconnectOnce() {
@@ -119,7 +135,7 @@ class Session internal constructor(
             val chunks = splitChunks(data)
             val sha = MessageDigest.getInstance("SHA-256").digest(data)
             sealSaveSend(byteArrayOf(KIND_FILE_META) + encodeFileMeta(FileMeta(id, data.size.toLong(), CHUNK_SIZE, chunks.size, sha, mimeType, filename)))
-            chunks.forEachIndexed { i, c -> sealSaveSend(byteArrayOf(KIND_FILE_CHUNK) + encodeFileChunk(FileChunk(id, i, c))) }
+            chunks.forEachIndexed { i, c -> sealSaveSend(byteArrayOf(KIND_FILE_CHUNK) + encodeFileChunk(FileChunk(id, i, c)), file = true) }
             store.addOutgoing(data, "sent", kindForFilename(filename), filename, mimeType)
         }
     }
@@ -128,15 +144,15 @@ class Session internal constructor(
     suspend fun sendPrime() = mutex.withLock { if (canSend) sealSaveSend(ByteArray(0)) }
 
     /** Состояние сохраняется ДО отправки: упади процесс после send — ключ цепочки не переиспользуется. */
-    private suspend fun sealSaveSend(payload: ByteArray, viaRelay: Boolean = false) {
+    private suspend fun sealSaveSend(payload: ByteArray, viaRelay: Boolean = false, file: Boolean = false) {
         val sealed = seal(state, tk, payload)
         store.saveRatchet(state)
         val frame = encodeMessage(Msg.Data(sealed))
-        if (!viaRelay) direct?.let { d ->
+        if (!viaRelay) for (t in if (file) listOf(direct, near.takeIf { !relayAlive }) else listOf(near, direct)) {
             try {
-                return d.send(frame)
+                return (t ?: continue).send(frame)
             } catch (e: TransportException) {
-                detachDirect(d) // откат на relay
+                detach(t!!) // следующий путь
             }
         }
         if (!relayAlive) throw TransportException("нет живого канала к собеседнику")
@@ -158,7 +174,7 @@ class Session internal constructor(
             // Обрыв relay сам по себе (close() отменяет задачу и сюда не попадает).
             relayAlive = false
             runCatching { transport.close() }
-            if (direct == null) disconnectOnce() // иначе живём на прямом
+            if (direct == null && near == null) disconnectOnce() // иначе живём на прямом или ближнем
         }
     }
 
@@ -206,11 +222,14 @@ class Session internal constructor(
 
     suspend fun close() {
         directJob?.cancelAndJoin()
+        nearJob?.cancelAndJoin()
         recvJob?.cancelAndJoin()
         recvJob = null
         pendingFiles.clear()
         direct?.let { runCatching { it.close() } }
         direct = null
+        near?.let { runCatching { it.close() } }
+        near = null
         transport.close()
     }
 }

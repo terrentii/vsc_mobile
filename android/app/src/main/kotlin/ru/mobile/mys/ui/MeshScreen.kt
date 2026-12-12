@@ -73,7 +73,7 @@ fun MeshScreen(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         TopBar("Настройки P2P", onBack)
         Page {
-            T("Когда сервер недоступен, переписка P2P может идти через телефоны рядом и чужие узлы. Прочитать её они не могут.", Modifier.padding(top = 8.dp), color = c.muted)
+            T("Если собеседник рядом, сообщения идут по Bluetooth, а файлы через интернет, пока он есть. Без сервера переписка может идти через чужие телефоны и узлы. Прочитать её они не могут.", Modifier.padding(top = 8.dp), color = c.muted)
             note?.let { T(it, color = c.blue) }
             Toggle("Связь через соседние телефоны", enabled) {
                 enabled = it

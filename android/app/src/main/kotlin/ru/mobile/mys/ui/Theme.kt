@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,6 +40,10 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -220,7 +225,7 @@ fun BrutalField(
     var shown by remember { mutableStateOf(false) }
     Row(
         // Тень рисуется поверх отступов: поле не сдвигает соседей, когда в него встали
-        modifier.drawBehind { val d = lift.toPx(); drawRect(c.blue, Offset(d, d), size) }
+        modifier.keepsKeyboard().drawBehind { val d = lift.toPx(); drawRect(c.blue, Offset(d, d), size) }
             .heightIn(min = CONTROL).background(c.sheet).border(EDGE, c.ink),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -244,6 +249,31 @@ fun BrutalField(
         )
         if (password) IconButton(if (shown) Ico.Hide else Ico.Show, if (shown) "Скрыть" else "Показать", color = c.muted) { shown = !shown }
     }
+}
+
+private var keepKeyboard = false
+
+/** Нажатие мимо поля ввода закрывает клавиатуру. Прокрутка и жесты её не трогают. */
+@Composable
+fun Modifier.closesKeyboard(): Modifier {
+    val focus = LocalFocusManager.current
+    return pointerInput(focus) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            keepKeyboard = false // вложенный keepsKeyboard получит это же нажатие позже и поправит
+            var tap = true
+            do {
+                val e = awaitPointerEvent(PointerEventPass.Final)
+                if (e.changes.any { (it.position - down.position).getDistance() > viewConfiguration.touchSlop }) tap = false
+            } while (e.changes.any { it.pressed })
+            if (tap && !keepKeyboard) focus.clearFocus()
+        }
+    }
+}
+
+/** Поле и кнопки рядом с ним: после «Отправить» печатают дальше. */
+fun Modifier.keepsKeyboard() = pointerInput(Unit) {
+    awaitPointerEventScope { while (true) { awaitPointerEvent(PointerEventPass.Initial); keepKeyboard = true } }
 }
 
 /** Поле с подписью над ним. */
@@ -355,7 +385,7 @@ fun Overlay(title: String, onDismiss: () -> Unit, content: @Composable ColumnSco
     LaunchedEffect(Unit) { shown.animateTo(1f, tween(160)) }
     BackHandler(onBack = onDismiss)
     Box(
-        Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }.background(SCRIM).clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss),
+        Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }.background(SCRIM).clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss).imePadding(),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -430,6 +460,6 @@ fun Confirm(title: String, text: String, okLabel: String, onDismiss: () -> Unit,
 
 /** Страница с прокруткой: настройки и подобное. */
 @Composable
-fun Page(content: @Composable ColumnScope.() -> Unit) = Box(Modifier.fillMaxSize().background(colors.paper).verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+fun Page(content: @Composable ColumnScope.() -> Unit) = Box(Modifier.fillMaxSize().background(colors.paper).imePadding().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
     Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(PaddingValues(16.dp, 8.dp, 16.dp, 28.dp)), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
 }

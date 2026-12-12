@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -60,8 +61,8 @@ internal fun SearchScreen(mode: String, conversationId: Long?, query: String, on
     }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
-    Column(Modifier.fillMaxSize().background(c.paper)) {
-        Row(Modifier.fillMaxWidth().background(panel).underline(c.ink).padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().background(c.paper).imePadding()) {
+        Row(Modifier.keepsKeyboard().fillMaxWidth().background(panel).underline(c.ink).padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(Ico.Back, "Назад", onClick = onBack)
             BrutalField(query, onQuery, if (conversationId == null) "Чаты и сообщения" else "Найти в переписке", Modifier.weight(1f).focusRequester(focus), tag = "search")
             if (query.isNotEmpty()) IconButton(Ico.Close, "Очистить") { onQuery(""); focus.requestFocus() }

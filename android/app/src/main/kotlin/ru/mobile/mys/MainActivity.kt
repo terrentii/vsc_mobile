@@ -3,7 +3,9 @@ package ru.mobile.mys
 import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.fragment.app.FragmentActivity
 import ru.mobile.mys.ui.MysTheme
@@ -12,6 +14,8 @@ import ru.mobile.mys.ui.Root
 /** FragmentActivity — для BiometricPrompt. FLAG_SECURE: нет скриншотов и превью в «Недавних». */
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // До Android 15 система иначе сжимает окно под клавиатуру сама, рывком. Полосы тёмные в обеих темах
+        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT).let { enableEdgeToEdge(it, it) }
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) openChat(intent) // при пересоздании экрана намерение прежнее
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)

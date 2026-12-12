@@ -101,7 +101,7 @@ class WifiDirectMesh(private val ctx: Context, private val node: MeshNode, priva
 
     private suspend fun hold(wire: TcpWire) {
         count.incrementAndGet()
-        try { node.serve(wire) } finally { count.decrementAndGet(); runCatching { wire.close() } }
+        try { node.serve(wire, near = true) } finally { count.decrementAndGet(); runCatching { wire.close() } }
     }
 
     companion object {
