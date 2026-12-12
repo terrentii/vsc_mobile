@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Знак МЫСа для иконки: помещается в безопасную зону, которую не обрезает ни одна маска. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="702" android:viewportHeight="702">
+    <group android:translateX="95" android:translateY="95">
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="27" android:pathData="M256,87 a169,169 0,1 1,0 338 a169,169 0,1 1,0 -338 Z" />
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="22" android:strokeLineJoin="round" android:pathData="M152,384 L256,146 L360,384" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M202,354 a12,12 0,1 1,0 24 a12,12 0,1 1,0 -24 Z M310,354 a12,12 0,1 1,0 24 a12,12 0,1 1,0 -24 Z" />
+    </group>
+</vector>

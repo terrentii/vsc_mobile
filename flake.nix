@@ -1,34 +1,28 @@
 {
-  description = "МЫС Android — dev-окружение";
+  description = "МЫС: окружение разработки";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-
   outputs = { nixpkgs, ... }:
     let
-      system = "x86_64-linux";
-      pkgs = import nixpkgs {
-        inherit system;
-        config = { allowUnfree = true; android_sdk.accept_license = true; };
-      };
-      android = pkgs.androidenv.composeAndroidPackages {
-        platformVersions = [ "35" "36" ];
-        buildToolsVersions = [ "35.0.0" ];
-        includeEmulator = true;
-        includeSystemImages = true;
-        systemImageTypes = [ "google_apis" ];
-        abiVersions = [ "x86_64" ];
-        includeNDK = false;
-      };
-      sdk = "${android.androidsdk}/libexec/android-sdk";
+      each = f: nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (s: f nixpkgs.legacyPackages.${s});
     in {
-      devShells.${system}.default = pkgs.mkShell {
-        packages = [ pkgs.jdk17 pkgs.gradle android.androidsdk pkgs.libsodium ];
-        ANDROID_HOME = sdk;
-        ANDROID_SDK_ROOT = sdk;
-        JAVA_HOME = "${pkgs.jdk17}";
-        # aapt2 из Maven динамически слинкован под FHS — на NixOS берём из SDK.
-        GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${sdk}/build-tools/35.0.0/aapt2";
-        # Для tools/gen_vectors.py: десктопный _ristretto ищет libsodium здесь.
-        MYS_LIBSODIUM = "${pkgs.libsodium}/lib/libsodium.so";
-      };
+      devShells = each (pkgs: {
+        default = pkgs.mkShell {
+          packages = [
+            pkgs.postgresql_17
+            (pkgs.python313.withPackages (p: with p; [
+              fastapi uvicorn websockets sqlalchemy greenlet asyncpg alembic python-multipart
+              cryptography pillow pillow-heif werkzeug httpx pytest pytest-asyncio
+            ]))
+          ];
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.libsodium ];
+        };
+        desktop = pkgs.mkShell {
+          packages = [ pkgs.python313 ];
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (with pkgs; [
+            libsodium stdenv.cc.cc.lib zlib portaudio dbus
+            gtk3 glib pango cairo gdk-pixbuf atk harfbuzz fontconfig libepoxy libGL libx11 libxkbcommon wayland libsecret # окно Flet
+          ]);
+        };
+      });
     };
 }

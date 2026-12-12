@@ -1,0 +1,31 @@
+[Unit]
+Description=МЫС
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+User=mys
+WorkingDirectory=/opt/mys/app
+EnvironmentFile=/etc/mys.env
+# Спящий телефон отвечает на ping не сразу, поэтому ждём минуту.
+# Один процесс: соединения хранятся в памяти. Журнал только об ошибках: в подробном были бы IP-адреса
+ExecStart=/opt/mys/venv/bin/uvicorn mys_server.main:app --host 127.0.0.1 --port 8001 --no-access-log --log-level warning --ws-ping-interval 55 --ws-ping-timeout 60 --timeout-graceful-shutdown 10
+Restart=always
+RestartSec=3
+StateDirectory=mys mys/tmp
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,61 @@
+name: android
+
+on:
+  push:
+    branches: ["**"]
+    paths: ["android/**", "server/**", "design/**", "tools/**", ".github/workflows/android.yml", ".github/gradle/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('android/**/*.kts', 'android/gradle/wrapper/*.properties') }}
+      - run: mkdir -p ~/.gradle/init.d && cp .github/gradle/mirror.gradle ~/.gradle/init.d/
+      - run: tools/cloud-setup.sh
+      - run: tools/cloud.sh test-server
+      - name: Сервер с демо-данными
+        run: |
+          nohup tools/cloud.sh server > server.log 2>&1 &
+          for i in $(seq 60); do curl -sf localhost:8000/api/session >/dev/null && break; sleep 1; done
+          echo "DIALOG=$(.venv/bin/python server/tools/seed_demo.py)" >> "$GITHUB_ENV"
+      - name: Сборка и тесты без телефона
+        run: MYS_SERVER=http://localhost:8000 tools/cloud.sh android --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :central:test
+      - name: Ускорение эмулятора
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Тесты и снимки экранов на эмуляторе
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          script: tools/device-tests.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android
+          path: |
+            screens
+            server.log
+            device-tests.log
+            logcat.txt
+            android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: ignore

@@ -1,0 +1,14 @@
+[Unit]
+Description=Резервная копия базы МЫС
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=mys
+ExecStart=/opt/mys/app/deploy/backup.sh
+StateDirectory=mys-backup
+StateDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes

@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>МЫС: мессенджер без номера телефона</title>
+<meta name="description" content="Мессенджер, которому не нужны телефон и почта. В комнату можно зайти по коду без аккаунта. Браузер, Linux, Android, открытый исходный код.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="МЫС: мессенджер без номера телефона">
+<meta property="og:description" content="Телефон и почта не нужны. В комнату можно зайти по коду без аккаунта.">
+<meta property="og:url" content="https://about.soufos.ru/">
+<meta property="og:image" content="https://about.soufos.ru/img/room-light.webp">
+<meta property="og:locale" content="ru_RU">
+<link rel="icon" href="img/mys.png">
+<link rel="preload" href="fonts/gost-type-b.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="style.css">
+<script src="theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">К содержанию</a>
+
+<header class="menubar">
+  <a class="brand" href="#main"><img src="img/mys.png" alt="" width="24" height="24">МЫС</a>
+  <nav aria-label="Разделы">
+    <a href="#features">Возможности</a>
+    <a href="#privacy">Кто видит переписку</a>
+    <a href="#download">Скачать</a>
+  </nav>
+  <button type="button" class="mb" id="theme" title="Сменить тему" hidden></button>
+  <a class="mb go" href="https://soufos.ru">Открыть МЫС</a>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="wrap">
+      <h1>Мессенджер без номера телефона</h1>
+      <p class="lead">Почта тоже не нужна. Придумайте логин и пароль или зайдите в комнату по коду совсем без аккаунта.</p>
+      <p class="actions"><a class="btn primary" href="https://soufos.ru">Открыть в браузере</a><a class="btn" href="#download">Скачать приложение</a></p>
+      <div class="shots">
+        <img class="room light" src="img/room-light.webp" width="1920" height="1200" loading="lazy" alt="Комната в браузере: список чатов слева, справа переписка с фотографиями">
+        <img class="room dark" src="img/room-dark.webp" width="1920" height="1200" loading="lazy" alt="Комната в браузере: список чатов слева, справа переписка с фотографиями">
+        <img class="phone light" src="img/phone-light.webp" width="585" height="1170" loading="lazy" alt="Диалог на экране телефона: фото и голосовое сообщение">
+        <img class="phone dark" src="img/phone-dark.webp" width="585" height="1170" loading="lazy" alt="Диалог на экране телефона: фото и голосовое сообщение">
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" id="features">
+    <h2>Возможности</h2>
+    <dl class="sheet list">
+      <div><dt>Комнаты и диалоги</dt><dd>Создайте комнату и отправьте код или ссылку. Гости без аккаунта могут читать и писать, а комнату можно закрыть от новых людей. Один на один тоже можно.</dd></div>
+      <div><dt>Фото, видео и файлы</dt><dd>До десяти штук в одном сообщении. Фото сжимаются, но можно отправить и оригинал. Из фото и видео с телефона удаляются место съёмки и модель.</dd></div>
+      <div><dt>Большие файлы</dt><dd>Если связь пропала, загрузка продолжится с того же места.</dd></div>
+      <div><dt>Голосовые и опросы</dt><dd>Голосовые записываются одной кнопкой. В опросе можно разрешить несколько ответов.</dd></div>
+      <div><dt>Поиск</dt><dd>По всем чатам сразу или внутри одного.</dd></div>
+      <div><dt>Отложенные сообщения</dt><dd>Напишите сейчас, а уйдёт оно в нужное время.</dd></div>
+    </dl>
+    <p class="note">Всё это есть в браузере и в приложении для компьютера. Приложение для Android пока умеет меньше, мы его обновляем.</p>
+  </section>
+
+  <section class="wrap" id="privacy">
+    <h2>Кто видит переписку</h2>
+    <p class="text">В приложениях для Windows, Linux и Android есть два способа общаться: через сервер и напрямую. В браузере только через сервер.</p>
+    <div class="sheet">
+      <table>
+        <thead><tr><td></td><th scope="col">Через сервер</th><th scope="col">Напрямую</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Кто может прочитать</th><td data-in="Через сервер">Участники чата. Сообщения лежат на сервере зашифрованными, но ключ хранится там же, поэтому владелец сервера технически может их прочитать. Файлы не шифруются.</td><td data-in="Напрямую">Только вы и собеседник. Сервер помогает соединиться, но прочитать ничего не может.</td></tr>
+          <tr><th scope="row">Что нужно для начала</th><td data-in="Через сервер">Логин и пароль или код комнаты.</td><td data-in="Напрямую">Длинная секретная фраза, о которой вы договорились заранее. Аккаунт не нужен.</td></tr>
+          <tr><th scope="row">Сколько человек</th><td data-in="Через сервер">Двое или целая комната.</td><td data-in="Напрямую">Только двое.</td></tr>
+          <tr><th scope="row">Если собеседник не в сети</th><td data-in="Через сервер">Прочитает, когда зайдёт.</td><td data-in="Напрямую">Сообщение не дойдёт: в сети должны быть оба.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">IP-адрес виден серверу в обоих случаях, как и любому сайту. Забытый пароль восстановить нельзя: мы не знаем, чей это аккаунт.</p>
+    <details class="sheet">
+      <summary>Как устроено шифрование напрямую</summary>
+      <ul>
+        <li>Из секретной фразы оба устройства получают общий ключ по протоколу CPace. Сама фраза по сети не передаётся. Берите длинную и неочевидную: короткую можно подобрать.</li>
+        <li>Для каждого сообщения создаётся новый ключ (Double Ratchet). Если один ключ украдут, старые сообщения им не открыть.</li>
+        <li>Сообщения шифруются ChaCha20-Poly1305. Поверх него работает наш дополнительный слой, но защита от него не зависит.</li>
+        <li>История на устройстве хранится в зашифрованной базе SQLCipher и открывается мастер-паролем.</li>
+      </ul>
+      <p>Независимой проверки безопасности пока не было. Код открыт, его можно изучить самостоятельно.</p>
+    </details>
+  </section>
+
+  <section class="wrap" id="download">
+    <h2>Скачать</h2>
+    <div class="cards">
+      <a class="card" href="https://soufos.ru"><b>Браузер</b><span>Ничего не надо устанавливать, работает и на телефоне</span><i>Открыть</i></a>
+      <a class="card" href="https://github.com/terrentii/vsc_desktop/releases/latest/download/MYS_Desktop-Setup.exe"><b>Windows</b><span>Установщик для Windows 10 и 11</span><i>Скачать</i></a>
+      <a class="card" href="https://github.com/terrentii/vsc_desktop/releases/latest/download/MYS_Desktop-x86_64.AppImage"><b>Linux</b><span>AppImage для 64-битных систем</span><i>Скачать</i></a>
+      <a class="card" href="https://github.com/terrentii/vsc_mobile/releases/latest"><b>Android</b><span>Файл APK на странице GitHub</span><i>Перейти</i></a>
+    </div>
+    <p class="note">Установщик не подписан, поэтому Windows предупредит о неизвестном издателе: нажмите «Подробнее», затем «Выполнить в любом случае». На macOS и iPhone МЫС открывается в браузере.</p>
+  </section>
+
+  <section class="wrap" id="code">
+    <h2>Исходный код</h2>
+    <p class="text">Код открыт: <a href="https://github.com/terrentii/vsc_web">сервер и сайт</a>, <a href="https://github.com/terrentii/vsc_desktop">приложение для компьютера</a>, <a href="https://github.com/terrentii/vsc_mobile">приложение для Android</a>. Его можно изучать, менять и запускать у себя, если это не ради заработка и указан автор. Подробности в <a href="https://github.com/terrentii/vsc_web/blob/main/LICENSE.md">лицензии</a>.</p>
+  </section>
+</main>
+
+<footer class="status"><span>МЫС, <span id="year">2026</span></span><a href="https://github.com/terrentii">terrentii</a></footer>
+</body>
+</html>

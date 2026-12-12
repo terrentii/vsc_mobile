@@ -1,0 +1,29 @@
+/* Сгенерировано design/build.py из design/tokens.json — руками не править */
+:root {
+  color-scheme: light dark;
+  --font-main: 'GOST type B', 'GOST type A', 'Segoe UI', Roboto, system-ui, sans-serif;
+  --font-code: 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  --paper: light-dark(#f3f3f1, #14182a);
+  --paper-2: light-dark(#ebebe7, #1c2138);
+  --sheet: light-dark(#ffffff, #0f1322);
+  --bar: light-dark(#06112a, #06112a);
+  --bar-ink: light-dark(#f3f3f1, #f3f3f1);
+  --bar-muted: light-dark(#f3f3f1c7, #f3f3f1c7);
+  --bar-blue: light-dark(#7f9fff, #7f9fff);
+  --bar-fill: light-dark(#0040ff, #0040ff);
+  --bar-raised: light-dark(#ffffff0d, #ffffff0d);
+  --bar-line: light-dark(#ffffff30, #ffffff30);
+  --ink: light-dark(#06112a, #f3f3f1);
+  --blue: light-dark(#0040ff, #4a7bff);
+  --fill: light-dark(#0040ff, #3b6cf0);
+  --active: light-dark(#06112a, #3b6cf0);
+  --hairline: light-dark(#06112a24, #f3f3f12b);
+  --hairline-2: light-dark(#06112a12, #f3f3f114);
+  --muted: light-dark(#06112aa6, #f3f3f1a6);
+  --tint: light-dark(#0040ff0d, #4a7bff17);
+  --mine: light-dark(#eef2ff, #1a2446);
+  --warn: light-dark(#c93546, #ff6b78);
+  --green: light-dark(#1f8a3b, #3ccf62);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
