@@ -34,6 +34,20 @@ async def _who(ws: WebSocket, frame: dict) -> Caller | None:
         return await identify(ws, db) if _same_origin(ws) else None
 
 
+async def _look(conn: Conn, on: bool) -> None:
+    """«В сети» — это когда смотрят на экран: приложение держит соединение и в фоне."""
+    if conn.anon or conn.active == on:
+        return
+    conn.active = on
+    was = hub.online[conn.login] > 0
+    hub.online[conn.login] += 1 if on else -1
+    now = hub.online[conn.login] > 0
+    if not now:
+        del hub.online[conn.login]
+    if was != now:
+        await presence(conn.login, now)
+
+
 @router.websocket("/ws")
 async def events(ws: WebSocket):
     """Первый кадр ``{"type":"auth","token":…}`` (веб — без токена, по куке) → ``ready`` → события."""
@@ -56,16 +70,17 @@ async def events(ws: WebSocket):
         rooms = [] if c.anon else await db.scalars(select(Member.room_id).where(Member.login == c.login))
         hub.add(conn, rooms)
     writer = asyncio.create_task(conn.writer())
-    hub.online[c.login] += 1
     try:
-        if hub.online[c.login] == 1 and not c.anon:
-            await presence(c.login, True)
         while True:
             try:
                 frame = json.loads(await ws.receive_text())
-                kind, room_id = frame.get("type"), int(frame.get("room_id"))
+                kind = frame.get("type")
+                room_id = 0 if kind == "active" else int(frame.get("room_id"))
             except (ValueError, TypeError, AttributeError, KeyError):
                 continue  # незнакомый кадр — не повод рвать соединение
+            if kind == "active":
+                await _look(conn, frame.get("on") is True)
+                continue
             async with Session() as db:
                 if kind == "typing":
                     await typing(db, room_id, c.login)
@@ -80,11 +95,7 @@ async def events(ws: WebSocket):
     finally:
         writer.cancel()
         hub.remove(conn)
-        hub.online[c.login] -= 1
-        if hub.online[c.login] <= 0:
-            del hub.online[c.login]
-            if not c.anon:
-                await presence(c.login, False)
+        await _look(conn, False)
 
 
 # /p2p: сервер видит только room_id и шифротекст, ничего не хранит

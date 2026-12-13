@@ -186,6 +186,16 @@ def test_dialog_flow(user):
         v = b.ok("POST", f"/rooms/{rid}/dialog", json={"action": "accept"})
         assert v["is_dialog"] and v["peer"] == a.login and not v["is_open"]
         with b.ws() as bws:
+            assert a.ok("GET", f"/rooms/{rid}")["peer_online"] is False  # соединение есть, но на экран не смотрят
+            bws.send('{"type":"active","on":true}')
+            assert wait(ws, "presence")["online"] is True
+            with b.ws() as second:  # два устройства: отвели взгляд от одного — всё ещё в сети
+                second.send('{"type":"active","on":true}')
+                second.send('{"type":"active","on":false}')
+            assert a.ok("GET", f"/rooms/{rid}")["peer_online"] is True
+            bws.send('{"type":"active","on":false}')
+            assert wait(ws, "presence")["online"] is False
+            bws.send('{"type":"active","on":true}')
             assert wait(ws, "presence")["online"] is True
             bws.send(f'{{"type":"typing","room_id":{rid}}}')
             assert wait(ws, "typing")["login"] == b.login

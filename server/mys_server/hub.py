@@ -14,6 +14,7 @@ class Conn:
     def __init__(self, ws: WebSocket, login: str, anon: bool):
         self.ws, self.login, self.anon = ws, login, anon
         self.rooms: set[int] = set()
+        self.active = False  # на экран сейчас смотрят
         self.queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=1000)
 
     def push(self, frame: str | None) -> None:
@@ -37,7 +38,7 @@ class Hub:
     def __init__(self):
         self.conns: set[Conn] = set()
         self.subs: dict[int, set[Conn]] = defaultdict(set)
-        self.online: Counter[str] = Counter()
+        self.online: Counter[str] = Counter()  # сколько устройств, на которые сейчас смотрят
 
     def add(self, conn: Conn, rooms) -> None:
         self.conns.add(conn)

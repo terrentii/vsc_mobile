@@ -1,7 +1,7 @@
 // Запуск: кто вошёл, первый экран, события сервера, клавиши, уведомления.
 import { catchUp, clearSelection, closeChat, drawEmpty, drawHeader, isReading, onDeleted, onEdited, onMessage, onUpdated, openChat, pane, redrawAll } from './chat.js';
 import { composer } from './composer.js';
-import { ApiError, api, connect, disconnect } from './net.js';
+import { ApiError, api, connect, disconnect, send } from './net.js';
 import { enter, gone, openLogin, openSettings, warnGuest } from './panels.js';
 import { buildSidebar, clearSearch, drawList, searchIn, sidebar, step } from './sidebar.js';
 import { S, archived, face, guestRooms, nameOf, rememberGuest, room, title } from './store.js';
@@ -126,10 +126,16 @@ const typing = (id, on) => {
   if (id === S.current) drawHeader();
 };
 
+// «В сети» собеседник видит, только пока на страницу смотрят
+const look = () => send({ type: 'active', on: isReading() });
+for (const t of ['focus', 'blur']) addEventListener(t, look);
+document.addEventListener('visibilitychange', look);
+
 const onEvent = guard(async (e) => {
   const r = S.rooms.get(e.room_id);
   switch (e.type) {
     case 'ready':
+      look();
       setOffline(false);
       if (first) { first = false; await catchUp(true); } else { await loadRooms(); await catchUp(); drawHeader(); }
       break;

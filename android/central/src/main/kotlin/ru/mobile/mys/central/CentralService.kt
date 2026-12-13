@@ -194,6 +194,12 @@ class CentralService(
     /** PNG аватарки глазами пользователя; null — её нет. */
     suspend fun avatar(conversationId: Long): ByteArray? = api().getAvatar(store.roomOf(conversationId))
 
+    /** На приложение сейчас смотрят: только тогда собеседник видит «в сети». */
+    @Volatile var active = false
+        set(on) { field = on; sendActive() }
+
+    private fun sendActive() { ws?.send(org.json.JSONObject().put("type", "active").put("on", active)) }
+
     /** «Печатает…» собеседнику (не ждёт; без соединения — пропуск). */
     fun typing(conversationId: Long) {
         ws?.send(org.json.JSONObject().put("type", "typing").put("room_id", store.roomOf(conversationId)))
@@ -306,6 +312,7 @@ class CentralService(
             client.events().collect { e ->
                 when (e.optString("type")) {
                     "ready" -> {
+                        sendActive()
                         // после каждого (пере)подключения добираем пропущенное за офлайн
                         runCatching { syncLock.withLock { engine.syncAll() } }
                         liveConnected = true

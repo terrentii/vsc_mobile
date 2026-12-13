@@ -138,7 +138,7 @@ object AppGraph {
     fun notifyText() = setting(K_NOTIFY_TEXT, "0") == "1"
 
     @Volatile var foreground = false
-        set(value) { field = value; if (!value) leftAt = SystemClock.elapsedRealtime() }
+        set(value) { field = value; central?.active = value; if (!value) leftAt = SystemClock.elapsedRealtime() }
     @Volatile private var resuming: Job? = null
     @Volatile private var lastInteraction = SystemClock.elapsedRealtime()
     private var collectors: List<Job> = emptyList()
@@ -354,6 +354,7 @@ object AppGraph {
         val c = CentralService(VaultCentralStore(v), onWire = { KeepAlive.brief(app) })
         p2p = p
         central = c
+        c.active = foreground
         collectors = listOf(
             scope.launch {
                 p.events.collect { e ->
