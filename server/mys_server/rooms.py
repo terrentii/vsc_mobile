@@ -618,7 +618,7 @@ async def typing(db, room_id: int, login: str) -> None:
     now = time.monotonic()
     if now - _typing_at.get((room_id, login), float("-inf")) >= TYPING_MIN_GAP:
         _typing_at[room_id, login] = now
-        hub.emit(room_id, "typing", login=login)
+        hub.emit(room_id, "typing", skip=login, login=login)
 
 
 async def presence(login: str, online: bool, force: bool = False) -> None:

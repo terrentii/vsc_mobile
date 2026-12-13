@@ -79,11 +79,11 @@ class Hub:
             if c.anon:
                 self._drop(c, room_id)
 
-    def emit(self, room_id: int, kind: str, to: str | None = None, **data) -> None:
-        """Кадр всем подписчикам комнаты или, если задан ``to``, только устройствам этого человека. Вызывать после commit."""
+    def emit(self, room_id: int, kind: str, to: str | None = None, skip: str | None = None, **data) -> None:
+        """Кадр всем подписчикам комнаты, только устройствам ``to`` или всем, кроме устройств ``skip``. Вызывать после commit."""
         frame = json.dumps({"room_id": room_id, "type": kind, **data}, ensure_ascii=False)
         for c in list(self.subs.get(room_id, ())):
-            if to is None or c.login == to:
+            if (to is None or c.login == to) and (skip is None or c.login != skip):
                 c.push(frame)
 
 

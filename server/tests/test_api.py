@@ -200,6 +200,10 @@ def test_dialog_flow(user):
             bws.send(f'{{"type":"typing","room_id":{rid}}}')
             assert wait(ws, "typing")["login"] == b.login
             mid = a.say(rid, "привет")["id"]
+            own = []
+            while not own or own[-1] != "message":
+                own.append(json.loads(bws.recv(5))["type"])
+            assert "typing" not in own  # себе не приходит: телефон решил бы, что печатает собеседник
             b.ok("POST", f"/rooms/{rid}/read", 204, json={"message_id": mid})
             assert wait(ws, "read") == {"room_id": rid, "type": "read", "login": b.login, "message_id": mid}
             assert a.ok("GET", f"/rooms/{rid}")["peer_online"] is True
