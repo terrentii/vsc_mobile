@@ -6,7 +6,6 @@ import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.security.SecureRandom
 import net.zetetic.database.sqlcipher.SQLiteDatabase
-import ru.mobile.mys.crypto.RatchetState
 
 sealed class VaultException(message: String) : Exception(message)
 class VaultExists : VaultException("vault уже существует")
@@ -25,16 +24,7 @@ class Vault private constructor(internal val db: SQLiteDatabase, private val dir
     val settings = SettingsRepo(db)
     val conversations = ConversationsRepo(db)
     val messages = MessagesRepo(db)
-    val ratchet = RatchetRepo(db)
-
-    /** Входящее сообщение и новое состояние ratchet — одной транзакцией. */
-    fun receiveMessage(
-        conversationId: Long, body: ByteArray, newState: RatchetState,
-        kind: String = "text", filename: String? = null, mimeType: String? = null, wireSeq: Long? = null,
-    ): Long = db.tx {
-        messages.add(conversationId, "in", body, "received", kind, filename, mimeType, wireSeq = wireSeq)
-            .also { ratchet.save(conversationId, newState) }
-    }
+    val peerMemory = PeerMemoryRepo(db)
 
     fun checkPassword(password: ByteArray) {
         val check = deriveDbKey(password, Sidecar.read(metaFile(dir)))

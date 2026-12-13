@@ -11,28 +11,29 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import ru.mobile.mys.crypto.RatchetState
-import ru.mobile.mys.crypto.deriveTransformKey
-import ru.mobile.mys.crypto.open
-import ru.mobile.mys.crypto.seal
+import ru.mobile.mys.crypto.DecryptException
+import ru.mobile.mys.crypto.PqRatchet
+
+/** Сколько байт от неузнанного собеседника ждёт ответа человека: один самый большой файл с запасом. */
+internal const val MAX_HELD = 64 * 1024 * 1024
 
 /**
- * E2E-сессия над транспортом — порт mys_decentralized/session.py.
+ * Переписка поверх готового входа — порт mys_decentralized/session.py.
  *
- * Отправка: `DATA{seal(kind ‖ body)}`. Приём: open → атомарная запись в хранилище.
  * Битый/повторный кадр отбрасывается, сессия жива. RESPONDER до prime-кадра
- * копит исходящие в очереди.
+ * копит исходящие в очереди. Ключи живут только в памяти: новое подключение — новый вход.
+ * Если собеседника не узнали, до ответа человека ничего не уходит, а пришедшее ждёт.
  */
 class Session internal constructor(
     private val transport: Transport,
-    private val state: RatchetState,
-    private val tk: ByteArray,
+    private val ratchet: PqRatchet,
     private val store: SessionStore,
-    private val onMessage: (Long) -> Unit,
-    private val onDisconnect: () -> Unit,
-    private val onSignal: (String) -> Unit,
+    private val onMessage: (Long) -> Unit = {},
+    private val onDisconnect: () -> Unit = {},
+    private val onSignal: (String) -> Unit = {},
     /** Прямой или ближний канал закрылся, а сессия жива. */
-    private val onDirectClosed: () -> Unit,
+    private val onDirectClosed: () -> Unit = {},
+    @Volatile private var trusted: Boolean = true,
 ) {
     private class PendingFile {
         var meta: FileMeta? = null
@@ -54,10 +55,12 @@ class Session internal constructor(
     @Volatile private var relayAlive = true
     private val disconnected = AtomicBoolean(false)
     private val outbox = ArrayDeque<kotlin.Pair<Long, ByteArray>>()
+    private val held = ArrayDeque<ByteArray>()
+    private var heldSize = 0
     private val pendingFiles = HashMap<ByteBuffer, PendingFile>()
 
-    /** Есть ли отправляющая цепочка (у RESPONDER — после первого входящего). */
-    val canSend: Boolean get() = state.cks != null
+    /** RESPONDER пишет только после первого входящего, никто — до [approve]. */
+    val canSend: Boolean get() = trusted && ratchet.canSend
 
     val isDirect: Boolean get() = direct != null
     val isNear: Boolean get() = near != null
@@ -65,6 +68,15 @@ class Session internal constructor(
     fun start(scope: CoroutineScope) {
         this.scope = scope
         if (recvJob == null) recvJob = scope.launch { recvLoop() }
+    }
+
+    /** Человек ответил «Продолжить»: показать пришедшее и отправить накопленное. */
+    suspend fun approve() {
+        val shown = mutex.withLock {
+            trusted = true
+            held.mapNotNull(::receiveLocked).also { held.clear(); flushOutboxLocked() }
+        }
+        shown.forEach { it() }
     }
 
     /** Подключить прямой канал (вызывать после [start]). */
@@ -109,7 +121,7 @@ class Session internal constructor(
      * relay: пир ещё не слушает прямой канал, пока не получит наш answer.
      */
     suspend fun sendSignal(json: String) = mutex.withLock {
-        if (canSend) sealSaveSend(byteArrayOf(KIND_SIGNAL) + json.toByteArray(), viaRelay = relayAlive)
+        if (canSend) sealSend(byteArrayOf(KIND_SIGNAL) + json.toByteArray(), viaRelay = relayAlive)
     }
 
     suspend fun send(text: String) {
@@ -121,7 +133,7 @@ class Session internal constructor(
                 outbox.addLast(store.addOutgoing(data, "pending") to payload)
                 return
             }
-            sealSaveSend(payload)
+            sealSend(payload)
             store.addOutgoing(data, "sent")
         }
     }
@@ -134,20 +146,17 @@ class Session internal constructor(
             val id = ByteArray(TRANSFER_ID_LEN).also { SecureRandom().nextBytes(it) }
             val chunks = splitChunks(data)
             val sha = MessageDigest.getInstance("SHA-256").digest(data)
-            sealSaveSend(byteArrayOf(KIND_FILE_META) + encodeFileMeta(FileMeta(id, data.size.toLong(), CHUNK_SIZE, chunks.size, sha, mimeType, filename)))
-            chunks.forEachIndexed { i, c -> sealSaveSend(byteArrayOf(KIND_FILE_CHUNK) + encodeFileChunk(FileChunk(id, i, c)), file = true) }
+            sealSend(byteArrayOf(KIND_FILE_META) + encodeFileMeta(FileMeta(id, data.size.toLong(), CHUNK_SIZE, chunks.size, sha, mimeType, filename)))
+            chunks.forEachIndexed { i, c -> sealSend(byteArrayOf(KIND_FILE_CHUNK) + encodeFileChunk(FileChunk(id, i, c)), file = true) }
             store.addOutgoing(data, "sent", kindForFilename(filename), filename, mimeType)
         }
     }
 
     /** INITIATOR после подключения: пустой кадр даёт RESPONDER'у отправляющую цепочку. */
-    suspend fun sendPrime() = mutex.withLock { if (canSend) sealSaveSend(ByteArray(0)) }
+    suspend fun sendPrime() = mutex.withLock { if (canSend) sealSend(ByteArray(0)) }
 
-    /** Состояние сохраняется ДО отправки: упади процесс после send — ключ цепочки не переиспользуется. */
-    private suspend fun sealSaveSend(payload: ByteArray, viaRelay: Boolean = false, file: Boolean = false) {
-        val sealed = seal(state, tk, payload)
-        store.saveRatchet(state)
-        val frame = encodeMessage(Msg.Data(sealed))
+    private suspend fun sealSend(payload: ByteArray, viaRelay: Boolean = false, file: Boolean = false) {
+        val frame = encodeMessage(Msg.Data(ratchet.encrypt(payload)))
         if (!viaRelay) for (t in if (file) listOf(direct, near.takeIf { !relayAlive }) else listOf(near, direct)) {
             try {
                 return (t ?: continue).send(frame)
@@ -162,7 +171,7 @@ class Session internal constructor(
     private suspend fun flushOutboxLocked() {
         while (outbox.isNotEmpty() && canSend) {
             val (id, payload) = outbox.removeFirst()
-            sealSaveSend(payload)
+            sealSend(payload)
             store.setStatus(id, "sent")
         }
     }
@@ -181,18 +190,29 @@ class Session internal constructor(
     private suspend fun handleFrame(frame: ByteArray) {
         val msg = try { decodeMessage(frame) } catch (e: TransportException) { return }
         if (msg !is Msg.Data) return
-        var receivedId: Long? = null
-        var signal: String? = null
-        mutex.withLock {
-            val plaintext = try { open(state, tk, msg.sealed) } catch (e: Exception) { return } // ratchet не двинулся
-            if (plaintext.isNotEmpty() && plaintext[0] == KIND_SIGNAL) signal = plaintext.copyOfRange(1, plaintext.size).decodeToString()
-            val incoming = if (plaintext.isEmpty() || signal != null) null else runCatching { dispatch(plaintext) }.getOrNull()
-            if (incoming == null) store.saveRatchet(state) // prime / промежуточный кадр файла
-            else receivedId = store.receive(incoming.body, state, incoming.kind, incoming.filename, incoming.mimeType)
-            flushOutboxLocked()
+        val shown = mutex.withLock {
+            if (!trusted) {
+                held += msg.sealed
+                heldSize += msg.sealed.size
+                if (heldSize > MAX_HELD) throw TransportException("собеседник прислал слишком много до ответа")
+                return
+            }
+            receiveLocked(msg.sealed).also { flushOutboxLocked() }
         }
-        receivedId?.let(onMessage)
-        signal?.let { runCatching { onSignal(it) } }
+        shown?.invoke()
+    }
+
+    /** → что показать, когда отпустим замок. */
+    private fun receiveLocked(sealed: ByteArray): (() -> Unit)? {
+        val plaintext = try { ratchet.decrypt(sealed) } catch (e: DecryptException) { return null }
+        if (plaintext.isEmpty()) return null
+        if (plaintext[0] == KIND_SIGNAL) {
+            val signal = plaintext.copyOfRange(1, plaintext.size).decodeToString()
+            return { runCatching { onSignal(signal) } }
+        }
+        val m = runCatching { dispatch(plaintext) }.getOrNull() ?: return null // неверная или не последняя часть файла
+        val id = store.receive(m.body, m.kind, m.filename, m.mimeType)
+        return { onMessage(id) }
     }
 
     private fun dispatch(plaintext: ByteArray): Incoming? {
@@ -232,19 +252,4 @@ class Session internal constructor(
         near = null
         transport.close()
     }
-}
-
-/** Сессия беседы: ratchet возобновляется из хранилища, иначе сеется из хендшейка. */
-fun openSession(
-    store: SessionStore,
-    transport: Transport,
-    sk: ByteArray,
-    seedState: RatchetState,
-    onMessage: (Long) -> Unit = {},
-    onDisconnect: () -> Unit = {},
-    onSignal: (String) -> Unit = {},
-    onDirectClosed: () -> Unit = {},
-): Session {
-    val state = store.loadRatchet() ?: seedState.also { store.saveRatchet(it) }
-    return Session(transport, state, deriveTransformKey(sk), store, onMessage, onDisconnect, onSignal, onDirectClosed)
 }

@@ -19,7 +19,7 @@ import ru.mobile.mys.webrtc.WebRtcLink
 /**
  * Телефон ↔ настоящий десктоп через боевой rendezvous. Запуск — только с
  * аргументом `soufosPhrase`; на хосте тем временем работает эхо-пир:
- * `python tools/desktop_peer.py ../vsc_desktop/src wss://soufos.ru/p2p "<фраза>" <tmp>`.
+ * `python tools/desktop_peer.py ../core/src wss://soufos.ru/p2p "<фраза>" <tmp>`.
  * URL переопределяется аргументом `rendezvous`; `expectDirect=1` — с WebRTC и
  * проверкой, что канал стал прямым (эхо-пир с MYS_WEBRTC=1).
  */

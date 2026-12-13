@@ -36,6 +36,12 @@ internal val MIGRATIONS: List<List<String>> = listOf(
         "CREATE TABLE files (id INTEGER PRIMARY KEY, ref TEXT NOT NULL UNIQUE, data BLOB NOT NULL)",
         "DELETE FROM settings WHERE key LIKE 'central.cursor.%'",
     ),
+    // v5: новое шифрование P2P. Ключи переписки больше не хранятся, вместо них память о собеседнике
+    listOf(
+        "ALTER TABLE conversations ADD COLUMN p2p_version INTEGER NOT NULL DEFAULT 1",
+        "CREATE TABLE p2p_memory (conversation_id INTEGER PRIMARY KEY REFERENCES conversations(id), rs1 BLOB NOT NULL, rs2 BLOB)",
+        "DROP TABLE ratchet_state",
+    ),
 )
 
 internal fun migrate(db: SQLiteDatabase) {

@@ -1,7 +1,7 @@
 package ru.mobile.mys.p2p
 
 /*
- * Формат содержимого внутри envelope.seal — порт mys_decentralized/filetransfer.py.
+ * Формат содержимого внутри шифра — порт mys_decentralized/filetransfer.py.
  * Первый байт plaintext — kind; wire-кадры не меняются.
  */
 
@@ -11,8 +11,8 @@ const val KIND_FILE_CHUNK: Byte = 0x02
 /** Сигналинг WebRTC (JSON offer/answer/cand) — служебный, не сообщение. */
 const val KIND_SIGNAL: Byte = 0x03
 
-/** 64 КиБ: влезает и в лимит сообщения WebRTC (спека §2). Получатель берёт размер из META. */
-const val CHUNK_SIZE = 64 * 1024
+/** Вместе с заголовком шифра влезает в пакет mesh-сети и в сообщение WebRTC. Получатель берёт размер из META. */
+const val CHUNK_SIZE = 60 * 1024
 const val MAX_FILE_SIZE = 50 * 1024 * 1024
 const val TRANSFER_ID_LEN = 16
 

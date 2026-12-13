@@ -442,11 +442,17 @@ fun TextPrompt(
     initial: String = "", okLabel: String = "Готово", secret: Boolean = false, singleLine: Boolean = true, text: String? = null,
     /** Пустое значение тоже ответ. */
     blank: Boolean = false,
+    /** Почему прошлый ввод не подошёл. */
+    error: String? = null,
+    /** Предложить готовое значение: подпись кнопки и откуда его взять. */
+    suggest: Pair<String, () -> String>? = null,
 ) {
     var value by remember { mutableStateOf(initial) }
     Overlay(title, onDismiss = { onDone(null) }) {
         text?.let { T(it, color = colors.muted) }
         BrutalField(value, { value = it }, placeholder, Modifier.fillMaxWidth(), tag = "prompt", secret = secret, singleLine = singleLine)
+        error?.let { T(it, color = colors.warn) }
+        suggest?.let { (label, make) -> BrutalButton(label, Modifier.fillMaxWidth()) { value = make() } }
         BrutalButton(okLabel, Modifier.fillMaxWidth(), Variant.Primary, enabled = blank || value.isNotBlank()) { onDone(value) }
     }
 }

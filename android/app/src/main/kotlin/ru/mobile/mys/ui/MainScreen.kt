@@ -61,6 +61,9 @@ import ru.mobile.mys.CENTRALIZED
 import ru.mobile.mys.DECENTRALIZED
 import ru.mobile.mys.central.AuthException
 import ru.mobile.mys.central.RoomMeta
+import ru.mobile.mys.crypto.MIN_OWN
+import ru.mobile.mys.crypto.generatePhrase
+import ru.mobile.mys.p2p.WeakPhrase
 import ru.mobile.mys.storage.Conversation
 import ru.mobile.mys.storage.Message
 
@@ -202,6 +205,7 @@ fun P2PScreen(onBack: () -> Unit, onOpen: (Long) -> Unit, onMesh: () -> Unit, se
     val vault = AppGraph.vault ?: return
     val chats = chats(DECENTRALIZED, emptyMap())
     var asking by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     var menuFor by remember { mutableStateOf<Conversation?>(null) }
     var renaming by remember { mutableStateOf<Conversation?>(null) }
     var deleting by remember { mutableStateOf<Conversation?>(null) }
@@ -242,13 +246,18 @@ fun P2PScreen(onBack: () -> Unit, onOpen: (Long) -> Unit, onMesh: () -> Unit, se
                 AppGraph.run { AppGraph.p2p?.stopSession(conv.id); vault.conversations.delete(conv.id) }
             }
         }
-        if (asking) TextPrompt("Новый канал", "Общая фраза", okLabel = "Открыть канал", secret = true,
-            text = "Чем длиннее фраза, тем сложнее её подобрать. Не пересылайте её там, где могут прочитать.", onDone = { phrase ->
-                asking = false
-                if (phrase != null) AppGraph.run {
-                    val id = AppGraph.p2p!!.resolveConversation(phrase)
-                    AppGraph.connectP2P(id, phrase)
-                    withContext(Dispatchers.Main) { onOpen(id) }
+        if (asking) TextPrompt("Новый канал", "Общая фраза", okLabel = "Открыть канал", secret = true, singleLine = false,
+            text = "Собеседник вводит у себя такую же фразу. Надёжнее всего та, которую придумает приложение. Передайте её лично, а не в чате.",
+            error = error, suggest = "Придумать фразу" to ::generatePhrase, onDone = { phrase ->
+                error = null
+                if (phrase == null) asking = false else AppGraph.run {
+                    try {
+                        val id = AppGraph.p2p!!.resolveConversation(phrase)
+                        AppGraph.connectP2P(id)
+                        withContext(Dispatchers.Main) { asking = false; onOpen(id) }
+                    } catch (e: WeakPhrase) {
+                        error = "Фраза короче $MIN_OWN знаков, её легко подобрать. Добавьте слов"
+                    }
                 }
             })
         NearOffer()

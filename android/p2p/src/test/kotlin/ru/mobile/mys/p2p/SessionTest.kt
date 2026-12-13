@@ -5,13 +5,15 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import ru.mobile.mys.crypto.PqRatchet
 
 class SessionTest {
     private class Side(val store: MemoryStore, val conv: Long, val session: Session, val transport: InMemoryTransport)
@@ -19,19 +21,17 @@ class SessionTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val disconnected = AtomicBoolean(false)
 
-    private fun pair(): kotlin.Pair<Side, Side> = runBlocking {
-        val prs = deriveRoomParams("сессия").second
+    private fun pair(bobTrusts: Boolean = true): kotlin.Pair<Side, Side> {
         val (ta, tb) = InMemoryTransport.pair()
-        val ha = async { handshake(ta, prs, Role.INITIATOR, ristretto) }
-        val hb = async { handshake(tb, prs, Role.RESPONDER, ristretto) }
-        fun side(t: InMemoryTransport, h: HandshakeResult, room: Byte): Side {
+        val (a, b) = ratchets()
+        fun side(t: InMemoryTransport, r: PqRatchet, trusted: Boolean): Side {
             val store = MemoryStore()
-            val conv = store.conversationFor(byteArrayOf(room))
-            val s = openSession(store.session(conv), t, h.sk, h.ratchetState, onDisconnect = { disconnected.set(true) })
+            val conv = store.add(byteArrayOf(1))
+            val s = Session(t, r, store.session(conv), onDisconnect = { disconnected.set(true) }, trusted = trusted)
             s.start(scope)
             return Side(store, conv, s, t)
         }
-        side(ta, ha.await(), 1) to side(tb, hb.await(), 2)
+        return side(ta, a, true) to side(tb, b, bobTrusts)
     }
 
     private fun Side.incoming() = store.messages(conv).filter { it.direction == "in" }
@@ -67,19 +67,36 @@ class SessionTest {
         val (alice, bob) = pair()
         alice.transport.send(byteArrayOf(1, 2, 3))
         alice.transport.send(encodeMessage(Msg.Data(Random(1).nextBytes(80))))
-        alice.transport.send(encodeMessage(Msg.Confirm(ByteArray(32))))
+        alice.transport.send(encodeMessage(Msg.Hs3(ByteArray(32))))
         alice.session.send("живой")
         eventually { bob.incoming().size == 1 }
         assertEquals("живой", bob.incoming()[0].body.decodeToString())
         scope.cancel()
     }
 
-    @Test fun ratchetResumesFromStore() = runBlocking {
-        val (alice, _) = pair()
-        alice.session.send("один")
-        val saved = alice.store.session(alice.conv).loadRatchet()!!
-        val resumed = openSession(alice.store.session(alice.conv), InMemoryTransport.pair().first, ByteArray(32), saved)
-        assertTrue(resumed.canSend)
+    @Test fun strangerWaitsForTheAnswer() = runBlocking {
+        val (alice, bob) = pair(bobTrusts = false)
+        alice.session.sendPrime()
+        alice.session.send("это я")
+        bob.session.send("кто это?")
+        delay(200)
+        assertTrue(bob.incoming().isEmpty() && alice.incoming().isEmpty() && !bob.session.canSend)
+        bob.session.approve()
+        eventually { alice.incoming().size == 1 }
+        assertEquals(listOf("это я"), bob.incoming().map { it.body.decodeToString() })
+        alice.session.send("дальше")
+        eventually { bob.incoming().size == 2 }
+        scope.cancel()
+    }
+
+    @Test fun strangerCannotFillMemory() = runBlocking {
+        val (alice, _) = pair(bobTrusts = false)
+        val frame = encodeMessage(Msg.Data(ByteArray(1 shl 20)))
+        repeat(MAX_HELD shr 20) { alice.transport.send(frame) }
+        delay(200)
+        assertFalse(disconnected.get())
+        alice.transport.send(frame)
+        eventually { disconnected.get() }
         scope.cancel()
     }
 

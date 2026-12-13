@@ -1,6 +1,6 @@
-"""Эхо-пир на коде vsc_desktop — для интероп-теста Kotlin ↔ Python (p2p InteropTest).
+"""Эхо-пир на коде ядра — для интероп-теста Kotlin ↔ Python (p2p InteropTest).
 
-    python tools/desktop_peer.py <desktop_src> <rendezvous_url> <phrase> <vault_dir>
+    python tools/desktop_peer.py <core/src> <rendezvous_url> <phrase> <vault_dir>
 
 Поднимает настоящий P2PService десктопа: на текст отвечает «echo: <текст>», на
 файл — «sha256:<hex>», на «bye» выходит с кодом 0. MYS_WEBRTC=1 — с прямым

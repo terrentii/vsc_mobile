@@ -9,14 +9,15 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import ru.mobile.mys.crypto.Memory
 import ru.mobile.mys.p2p.Role
-import ru.mobile.mys.p2p.handshake
+import ru.mobile.mys.p2p.login
 
 /** Kotlin-узел ↔ узлы десктопа (ретранслятор + собеседник) по TCP. Нужен DESKTOP_PYTHON, иначе пропуск. */
 class MeshInteropTest {
     private val root = File(System.getProperty("mys.root"))
     private val python: String? = System.getenv("DESKTOP_PYTHON")
-    private val desktopSrc = System.getenv("DESKTOP_SRC") ?: root.resolve("../vsc_desktop/src").canonicalPath
+    private val desktopSrc = root.resolve("../core/src").canonicalPath
 
     @Test fun kotlinMeetsDesktopThroughRelay() = runBlocking {
         assumeTrue("нужен DESKTOP_PYTHON", python != null)
@@ -30,11 +31,11 @@ class MeshInteropTest {
             withTimeout(30_000) { while (!tmp.resolve("ready").exists()) delay(100) }
             node.attach(TcpWire.connect("127.0.0.1", port))
             val (role, t) = node.find(tagKey(prs), 60_000)
-            val res = handshake(Adapter(t), prs, Role.valueOf(role.name), ristretto)
+            val res = login(Adapter(t), prs, Role.valueOf(role.name), Memory(), mutableListOf(), ristretto)
             t.send("привет".toByteArray())
             assertEquals("привет", t.recv().decodeToString())
             withTimeout(10_000) { while (!tmp.resolve("sk.txt").exists()) delay(100) }
-            assertEquals(res.sk.hex(), tmp.resolve("sk.txt").readText())
+            assertEquals(res.near.hex(), tmp.resolve("sk.txt").readText())
         } finally {
             node.close()
             proc.destroy()

@@ -1,0 +1,6 @@
+(* ОЖИДАЕМ: false *)
+free prs: bitstring [private].
+query attacker(msg) phase 1.
+process
+  (!Device(A, prs)) | (!Device(B, prs))
+  | (phase 1; !get curveKeys(y) in out(c, y))

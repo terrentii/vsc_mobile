@@ -52,23 +52,22 @@ class NearTest {
     }
 
     private fun sides(): Pair<List<Side>, ByteArray> = runBlocking {
-        val prs = deriveRoomParams("рядом").second
         val (ta, tb) = InMemoryTransport.pair()
-        val hs = listOf(async { handshake(ta, prs, Role.INITIATOR, ristretto) }, async { handshake(tb, prs, Role.RESPONDER, ristretto) }).map { it.await() }
+        val keys = ratchets()
         val list = listOf(ta, tb).mapIndexed { i, t ->
             val sent = AtomicInteger()
             val relay = object : Transport by t { override suspend fun send(data: ByteArray) { sent.incrementAndGet(); t.send(data) } }
             val store = MemoryStore()
-            val conv = store.conversationFor(byteArrayOf(1))
+            val conv = store.add(byteArrayOf(1))
             lateinit var side: Side
-            val session = openSession(store.session(conv), relay, hs[i].sk, hs[i].ratchetState, onDisconnect = { side.down.set(true) })
+            val session = Session(relay, keys[i], store.session(conv), onDisconnect = { side.down.set(true) })
             side = Side(store, conv, session, sent, relay)
             session.start(scope)
             side
         }
         list[0].session.sendPrime()
         eventually { list[1].session.canSend }
-        list to hs[0].sk
+        list to ByteArray(32) { 7 }
     }
 
     private suspend fun goNear(list: List<Side>, sk: ByteArray) {

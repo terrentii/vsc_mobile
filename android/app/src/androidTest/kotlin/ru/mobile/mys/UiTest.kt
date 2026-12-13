@@ -2,21 +2,25 @@ package ru.mobile.mys
 
 import android.Manifest
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
 import kotlinx.coroutines.runBlocking
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
+import ru.mobile.mys.p2p.legacyRoomId
 import ru.mobile.mys.storage.Vault
 
 /** Сценарии UI на эмуляторе; каждый тест — с чистого хранилища. */
@@ -80,11 +84,50 @@ class UiTest {
         openP2P()
         val v = AppGraph.vault!!
         val conv = v.conversations.add(DECENTRALIZED, roomId = byteArrayOf(1, 2, 3), title = "Тестовый канал")
+        v.conversations.setChannel(conv, byteArrayOf(1, 2, 3), ByteArray(32))
         v.messages.add(conv, "in", "привет из теста".toByteArray(), "received")
         AppGraph.changed()
         waitText("Тестовый канал")
         compose.onNodeWithText("Тестовый канал").performClick()
         waitText("привет из теста")
         waitText("ВЫЙТИ НА СВЯЗЬ")
+        AppGraph.strangers[conv] = true
+        waitText("Не узнали собеседника")
+        AppGraph.strangers.remove(conv)
+        waitText("ВЫЙТИ НА СВЯЗЬ")
+    }
+
+    @Test fun weakPhraseIsRefusedAndInventedOneOpensChannel() {
+        openP2P()
+        compose.onNodeWithContentDescription("Новый канал").performClick()
+        compose.onNodeWithTag("prompt").performTextInput("короткая")
+        compose.onNodeWithText("ОТКРЫТЬ КАНАЛ").performClick()
+        waitText("Фраза короче 12 знаков, её легко подобрать. Добавьте слов")
+        compose.onNodeWithText("ПРИДУМАТЬ ФРАЗУ").performClick()
+        compose.onNodeWithText("ОТКРЫТЬ КАНАЛ").performClick()
+        waitText("ОТМЕНА")
+        assertEquals(2, AppGraph.vault!!.conversations.list(DECENTRALIZED).single().p2pVersion)
+        compose.onNodeWithText("ОТМЕНА").performClick()
+    }
+
+    @Test fun oldChannelAsksForItsPhrase() {
+        openP2P()
+        val v = AppGraph.vault!!
+        val conv = v.conversations.add(DECENTRALIZED, roomId = legacyRoomId("Старая фраза"), title = "Старый канал")
+        v.messages.add(conv, "in", "давнее".toByteArray(), "received")
+        AppGraph.changed()
+        waitText("Старый канал")
+        compose.onNodeWithText("Старый канал").performClick()
+        waitText("ВВЕСТИ")
+        compose.onNodeWithText("ВВЕСТИ").performClick()
+        compose.onNodeWithTag("prompt").performTextInput("Другая фраза")
+        compose.onNodeWithText("ВЫЙТИ НА СВЯЗЬ").performClick()
+        waitText("Это другая фраза. Введите ту же, что и раньше")
+        compose.onNodeWithTag("prompt").performTextReplacement("Старая фраза")
+        compose.onNodeWithText("ВЫЙТИ НА СВЯЗЬ").performClick()
+        waitText("ОТМЕНА")
+        waitText("давнее")
+        assertEquals(2, v.conversations.get(conv)!!.p2pVersion)
+        compose.onNodeWithText("ОТМЕНА").performClick()
     }
 }

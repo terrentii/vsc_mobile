@@ -1,0 +1,8 @@
+(* Проверка самой модели: вход вообще возможен, в том числе по памяти. false значит «достижимо». *)
+(* ОЖИДАЕМ: false false *)
+free prs: bitstring [private].
+free mem: key [private].
+query d: device, t: bitstring; event(AcceptR(d, t, false)).
+query d: device, t: bitstring; event(AcceptR(d, t, true)).
+process
+  Strangers(prs) | Friends(prs, mem)

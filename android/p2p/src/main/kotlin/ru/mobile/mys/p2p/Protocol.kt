@@ -13,8 +13,6 @@ import ru.mobile.mys.crypto.hkdf
 
 typealias Candidate = kotlin.Pair<String, Int>
 
-private val NO_SALT = ByteArray(0)
-
 /** BLAKE2b с personalization; Python дополняет `person` нулями до 16 байт. */
 internal fun blake2b(data: ByteArray, size: Int, person: String): ByteArray {
     val d = Blake2bDigest(null, size, null, person.toByteArray().copyOf(16))
@@ -22,17 +20,16 @@ internal fun blake2b(data: ByteArray, size: Int, person: String): ByteArray {
     return ByteArray(size).also { d.doFinal(it, 0) }
 }
 
-/** Фраза → (room_id, prs): room_id уходит серверу, prs (вход CPace) — нет. */
-fun deriveRoomParams(phrase: String): kotlin.Pair<ByteArray, ByteArray> {
-    // trim() ≈ Python str.strip(); расходятся лишь на экзотических пробелах
-    // (после NFKC почти все сводятся к U+0020). Векторы покрывают обычные случаи.
+/** Номер комнаты в версии 1: по нему узнаём каналы, которые ещё не перешли. */
+fun legacyRoomId(phrase: String): ByteArray {
     val norm = Normalizer.normalize(phrase, Normalizer.Form.NFKC).trim().toByteArray()
-    val seed = blake2b(norm, 32, "mys-phrase")
-    return hkdf(seed, 32, NO_SALT, "mys-room-id".toByteArray()) to hkdf(seed, 32, NO_SALT, "mys-pake-prs".toByteArray())
+    return hkdf(blake2b(norm, 32, "mys-phrase"), 32, ByteArray(0), "mys-room-id".toByteArray())
 }
 
 enum class MsgType(val code: Int) {
-    HELLO(1), PAIR(2), PUNCH(3), PUNCH_ACK(4), RELAY(5), PAKE(6), CONFIRM(7), DATA(8), PEER_LEFT(9);
+    HELLO(1), PAIR(2), PUNCH(3), PUNCH_ACK(4), RELAY(5), DATA(8), PEER_LEFT(9),
+    /** Вход версии 2, см. Login.kt. */
+    HS1(10), HS2(11), HS3(12);
 
     companion object {
         fun of(code: Int): MsgType? = entries.firstOrNull { it.code == code }
@@ -83,15 +80,6 @@ sealed class Msg(val type: MsgType) {
         override fun payload() = Writer().u8(role.ordinal).candidates(peerCandidates).done()
     }
 
-    /** CPace-точка Y — открыта по дизайну PAKE. */
-    class Pake(val y: ByteArray, val ad: ByteArray = ByteArray(0)) : Msg(MsgType.PAKE) {
-        override fun payload() = Writer().var16(y).var16(ad).done()
-    }
-
-    class Confirm(val mac: ByteArray) : Msg(MsgType.CONFIRM) {
-        override fun payload() = mac
-    }
-
     class Data(val sealed: ByteArray) : Msg(MsgType.DATA) {
         override fun payload() = sealed
     }
@@ -106,6 +94,10 @@ sealed class Msg(val type: MsgType) {
 
     /** Сервер → оставшемуся: второй участник отключился. */
     object PeerLeft : Msg(MsgType.PEER_LEFT) { override fun payload() = ByteArray(0) }
+
+    class Hs1(val body: ByteArray) : Msg(MsgType.HS1) { override fun payload() = body }
+    class Hs2(val body: ByteArray) : Msg(MsgType.HS2) { override fun payload() = body }
+    class Hs3(val body: ByteArray) : Msg(MsgType.HS3) { override fun payload() = body }
 }
 
 class Frame(val type: MsgType, val flags: Int, val payload: ByteArray, val consumed: Int)
@@ -137,12 +129,13 @@ fun decodeMessage(buf: ByteArray): Msg {
             val role = Role.entries.getOrNull(r.u8()) ?: throw TransportException("неизвестная роль")
             Msg.Pair(role, r.candidates())
         }
-        MsgType.PAKE -> Msg.Pake(r.var16(), r.var16())
-        MsgType.CONFIRM -> Msg.Confirm(f.payload)
         MsgType.DATA -> Msg.Data(f.payload)
         MsgType.RELAY -> Msg.Relay(f.payload)
         MsgType.PUNCH -> Msg.Punch
         MsgType.PUNCH_ACK -> Msg.PunchAck
         MsgType.PEER_LEFT -> Msg.PeerLeft
+        MsgType.HS1 -> Msg.Hs1(f.payload)
+        MsgType.HS2 -> Msg.Hs2(f.payload)
+        MsgType.HS3 -> Msg.Hs3(f.payload)
     }
 }

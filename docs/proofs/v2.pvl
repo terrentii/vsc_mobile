@@ -1,0 +1,81 @@
+(* Вход версии 2, разделы 5 и 6 описания.
+   mem - секрет памяти. Если памяти нет, передаётся новое случайное значение:
+   оно ни с чем не совпадёт, а метка неотличима от случайных байтов. *)
+
+const lIsk, lMaster, lConfI, lConfR, lRoot, lMemI, lMemR, lNone: bitstring.
+type device.
+free A, B: device.
+fun k2b(key): bitstring [data].
+
+(* Последний аргумент: узнали собеседника по памяти или нет. *)
+event RunI(device, bitstring, bool).
+event RunR(device, bitstring, bool).
+event AcceptI(device, bitstring, bool).
+event AcceptR(device, bitstring, bool).
+
+free msgI, msgR: bitstring [private].
+(* Сообщения сеансов, в которых собеседника узнали по памяти. *)
+free knownI, knownR: bitstring [private].
+
+table curveKeys(scalar).
+table kemKeys(dkey).
+
+(* Отвечающий отвергает HS1 с точкой, которую создало само это устройство.
+   Без этого правила посредник соединяет устройство с ним самим. *)
+event Made(device, point).
+event Took(device, point).
+restriction d: device, Y: point; event(Made(d, Y)) && event(Took(d, Y)) ==> false.
+
+letfun masterKey(YI: point, YR: point, K: point, ss: key, rs: bitstring, prs: bitstring, th: bitstring) =
+  hkdf((hash((lIsk, YI, YR, K)), ss, rs, prs), (lMaster, th)).
+
+let Initiator(me: device, prs: bitstring, mem: key) =
+  new y: scalar;
+  new dk: dkey;
+  insert curveKeys(y);
+  insert kemKeys(dk);
+  let YI = exp(gen(prs), y) in
+  event Made(me, YI);
+  let hs1 = (YI, ekOf(dk), mac(mem, (lMemI, YI))) in
+  out(c, hs1);
+  in(c, (YR: point, ct: bitstring, id: bitstring, tagR: bitstring));
+  let known = (id = mac(mem, (lMemR, YI, YR))) in
+  let rs = (if known then k2b(mem) else lNone) in
+  let th = hash((hs1, (YR, ct, id))) in
+  let master = masterKey(YI, YR, exp(YR, y), decaps(dk, ct), rs, prs, th) in
+  if tagR = mac(hkdf(k2b(master), lConfR), th) then
+  event AcceptI(me, th, known);
+  event RunI(me, th, known);
+  out(c, mac(hkdf(k2b(master), lConfI), (th, tagR)));
+  out(c, aead(hkdf(k2b(master), lRoot), msgI, lConfI));
+  if known then out(c, aead(hkdf(k2b(master), lRoot), knownI, lConfI)).
+
+let Responder(me: device, prs: bitstring, mem: key) =
+  in(c, (YI: point, ek: ekey, id1: bitstring));
+  event Took(me, YI);
+  new y: scalar;
+  new r: coins;
+  insert curveKeys(y);
+  let YR = exp(gen(prs), y) in
+  let known = (id1 = mac(mem, (lMemI, YI))) in
+  let rs = (if known then k2b(mem) else lNone) in
+  let id = mac(mem, (lMemR, YI, YR)) in
+  let ct = kemCt(ek, r) in
+  let th = hash(((YI, ek, id1), (YR, ct, id))) in
+  let master = masterKey(YI, YR, exp(YI, y), kemSs(ek, r), rs, prs, th) in
+  let tagR = mac(hkdf(k2b(master), lConfR), th) in
+  event RunR(me, th, known);
+  out(c, (YR, ct, id, tagR));
+  in(c, =mac(hkdf(k2b(master), lConfI), (th, tagR)));
+  event AcceptR(me, th, known);
+  out(c, aead(hkdf(k2b(master), lRoot), msgR, lConfR));
+  if known then out(c, aead(hkdf(k2b(master), lRoot), knownR, lConfR)).
+
+(* Незнакомые устройства: каждое может оказаться в любой роли сколько угодно раз. *)
+let Strangers(prs: bitstring) =
+  (!new none: key; Initiator(A, prs, none)) | (!new none: key; Responder(A, prs, none))
+  | (!new none: key; Initiator(B, prs, none)) | (!new none: key; Responder(B, prs, none)).
+
+let Friends(prs: bitstring, mem: key) =
+  (!Initiator(A, prs, mem)) | (!Responder(A, prs, mem))
+  | (!Initiator(B, prs, mem)) | (!Responder(B, prs, mem)).

@@ -10,10 +10,10 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import ru.mobile.mys.crypto.PqRatchet
 
 /** Сессия с relay и прямым транспортом (WebRTC подменён in-memory). */
 class DirectSessionTest {
@@ -34,24 +34,22 @@ class DirectSessionTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private fun pair(): kotlin.Pair<Side, Side> = runBlocking {
-        val prs = deriveRoomParams("прямой").second
         val (ta, tb) = InMemoryTransport.pair()
-        val ha = async { handshake(ta, prs, Role.INITIATOR, ristretto) }
-        val hb = async { handshake(tb, prs, Role.RESPONDER, ristretto) }
-        fun side(t: InMemoryTransport, h: HandshakeResult): Side {
+        val (ra, rb) = ratchets()
+        fun side(t: InMemoryTransport, r: PqRatchet): Side {
             val store = MemoryStore()
-            val conv = store.conversationFor(byteArrayOf(1))
+            val conv = store.add(byteArrayOf(1))
             val relay = Counting(t)
             lateinit var s: Side
-            val session = openSession(store.session(conv), relay, h.sk, h.ratchetState,
+            val session = Session(relay, r, store.session(conv),
                 onDisconnect = { s.disconnected.set(true) }, onSignal = { s.signals += it },
                 onDirectClosed = { s.directClosed.incrementAndGet() })
             s = Side(store, conv, session, relay)
             session.start(scope)
             return s
         }
-        val a = side(ta, ha.await())
-        val b = side(tb, hb.await())
+        val a = side(ta, ra)
+        val b = side(tb, rb)
         a.session.sendPrime()
         eventually { b.session.canSend }
         a to b

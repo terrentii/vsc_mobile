@@ -108,6 +108,7 @@ fun ChatScreen(conversationId: Long, mode: String, onBack: (() -> Unit)?, onOpen
     var selected by remember { mutableStateOf<Set<Long>?>(null) } // null — не выбираем
     var chatMenu by remember { mutableStateOf(false) }
     var scheduled by remember { mutableStateOf(false) }
+    var renewing by remember { mutableStateOf(false) }
     var flash by remember { mutableStateOf<Long?>(null) }
     val haptic = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
@@ -234,7 +235,7 @@ fun ChatScreen(conversationId: Long, mode: String, onBack: (() -> Unit)?, onOpen
                 }
             }
             AnimatedVisibility(p2p && AppGraph.online[conversationId] != true, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                ConnectBar(conversationId)
+                ConnectBar(conversationId) { renewing = true }
             }
             pins.getOrNull(pinAt)?.let { pin ->
                 Row(
@@ -309,6 +310,7 @@ fun ChatScreen(conversationId: Long, mode: String, onBack: (() -> Unit)?, onOpen
             MenuAction(Ico.Select, "Выбрать сообщения") { selected = emptySet() },
             MenuAction(Ico.Clock, "Отложенные") { scheduled = true },
         ), onDismiss = { chatMenu = false })
+        if (renewing) RenewChannel(conversationId) { renewing = false }
         if (scheduled) ScheduledPanel(conversationId) { scheduled = false }
         ChatPanels(compose)
         if (forwarding.isNotEmpty()) ChooseChat(onDismiss = { forwarding = emptyList() }) { to ->
@@ -352,6 +354,7 @@ private fun DialogStatus(conversationId: Long, online: Boolean) {
 @Composable
 private fun PeerStatus(conversationId: Long) {
     val on = AppGraph.online[conversationId] == true
+    if (conversationId in AppGraph.strangers) return Status("не узнали собеседника", false)
     val path = when (AppGraph.path[conversationId]) { "direct" -> "напрямую"; "mesh" -> "через соседние телефоны"; else -> "через сервер" }
     Status(if (on) "на связи, $path" else "не на связи", on)
 }
@@ -371,8 +374,9 @@ private fun Bar(content: @Composable RowScope.() -> Unit) = Row(
 
 /** Нет канала: «Выйти на связь» или окно ожидания пира с обратным отсчётом. */
 @Composable
-private fun ConnectBar(conversationId: Long) {
-    val c = colors
+private fun ConnectBar(conversationId: Long, onPhrase: () -> Unit) {
+    if (conversationId in AppGraph.strangers) return StrangerBar(conversationId)
+    val old = remember(conversationId, AppGraph.tick.intValue) { AppGraph.vault?.conversations?.get(conversationId)?.p2pVersion == 1 }
     val deadline = AppGraph.waiting[conversationId]
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(deadline) { while (deadline != null) { now = System.currentTimeMillis(); delay(1_000) } }
@@ -381,11 +385,44 @@ private fun ConnectBar(conversationId: Long) {
             val left = ((deadline - now) / 1000).coerceAtLeast(0)
             T("Ждём собеседника ${left / 60}:${"%02d".format(left % 60)}", Modifier.weight(1f))
             BrutalButton("Отмена", small = true) { AppGraph.cancelConnect(conversationId) }
+        } else if (old) {
+            T("Шифрование обновилось. Введите фразу ещё раз, и собеседник пусть сделает то же", Modifier.weight(1f), size = 16)
+            BrutalButton("Ввести", small = true, variant = Variant.Primary, onClick = onPhrase)
         } else {
             T("Собеседник не на связи", Modifier.weight(1f))
-            BrutalButton("Выйти на связь", small = true, variant = Variant.Primary) { AppGraph.connectP2P(conversationId, null) }
+            BrutalButton("Выйти на связь", small = true, variant = Variant.Primary) { AppGraph.connectP2P(conversationId) }
         }
     }
+}
+
+/** Фраза верна, но раньше собеседник был другим. До ответа его сообщения не показываем. */
+@Composable
+private fun StrangerBar(conversationId: Long) = Column(
+    Modifier.fillMaxWidth().background(colors.tint).underline(colors.ink).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+) {
+    T("Не узнали собеседника", size = 19, color = colors.warn)
+    T("Он ввёл верную фразу, но раньше был другой телефон или компьютер. Если он сменил устройство или переустановил МЫС, продолжайте. Если нет, фразу мог узнать кто-то ещё.", size = 16)
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        BrutalButton("Отключиться", Modifier.weight(1f), small = true) { AppGraph.run { AppGraph.p2p?.stopSession(conversationId) } }
+        BrutalButton("Продолжить", Modifier.weight(1f), small = true, variant = Variant.Primary) { AppGraph.run { AppGraph.p2p?.acceptPeer(conversationId) } }
+    }
+}
+
+/** Старый канал: та же фраза переводит его на новое шифрование, переписка остаётся. */
+@Composable
+private fun RenewChannel(conversationId: Long, onClose: () -> Unit) {
+    var error by remember { mutableStateOf<String?>(null) }
+    TextPrompt("Шифрование обновилось", "Фраза этого канала", okLabel = "Выйти на связь", secret = true, singleLine = false,
+        text = "Введите фразу ещё раз точно так же, как раньше, и собеседник пусть сделает то же. Переписка останется.", error = error, onDone = { phrase ->
+            error = null
+            if (phrase == null) onClose() else AppGraph.run {
+                if (AppGraph.p2p?.renew(conversationId, phrase) != true) error = "Это другая фраза. Введите ту же, что и раньше"
+                else {
+                    AppGraph.connectP2P(conversationId)
+                    onClose()
+                }
+            }
+        })
 }
 
 /** Время и отметки: часы — отправляется, одна галка — на сервере, две — прочитано. */

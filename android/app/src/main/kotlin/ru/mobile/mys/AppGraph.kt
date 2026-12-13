@@ -42,7 +42,9 @@ import ru.mobile.mys.p2p.P2PEvent
 import ru.mobile.mys.p2p.P2PService
 import ru.mobile.mys.p2p.PakeException
 import ru.mobile.mys.p2p.PeerUnavailable
+import ru.mobile.mys.p2p.PhraseNeeded
 import ru.mobile.mys.p2p.RendezvousException
+import ru.mobile.mys.p2p.TransportException
 import ru.mobile.mys.storage.BiometricKey
 import ru.mobile.mys.storage.Vault
 import ru.mobile.mys.storage.VaultCentralStore
@@ -99,6 +101,8 @@ object AppGraph {
     /** P2P: беседы с живым каналом и сроки ожидания пира (epoch ms). */
     val online = mutableStateMapOf<Long, Boolean>()
     val waiting = mutableStateMapOf<Long, Long>()
+    /** P2P: фраза верна, но собеседника не узнали — ждём ответа человека. */
+    val strangers = mutableStateMapOf<Long, Boolean>()
     /** P2P: путь живого канала — "direct" (WebRTC) или "mesh"; нет записи — через сервер. */
     val path = mutableStateMapOf<Long, String>()
     /** «Центр», диалог: собеседник печатает — до этого момента (epoch ms). */
@@ -211,7 +215,7 @@ object AppGraph {
         pushReady = Push.ready(app) && central?.hasSavedSession() == true
         val own = mode == "own" || (mode == "google" && !pushReady)
         if (own) KeepAlive.start(app) else KeepAlive.stop(app)
-        if (own || (mode != "off" && (online.containsValue(true) || waiting.isNotEmpty()))) {
+        if (own || (mode != "off" && (online.containsValue(true) || waiting.isNotEmpty() || strangers.isNotEmpty()))) {
             runCatching { MysService.start(app) } // из фона Android может и не разрешить
         } else MysService.stop(app)
         if (own && central?.session != null && v.settings.get(K_ASKED_BATTERY) == null && !KeepAlive.allowed(app)) askBattery = true
@@ -361,8 +365,13 @@ object AppGraph {
                     when (e) {
                         is P2PEvent.State -> {
                             online[e.conversationId] = e.connected
+                            strangers.remove(e.conversationId)
                             updateBackground()
                             if (!e.connected) path.remove(e.conversationId)
+                        }
+                        is P2PEvent.Stranger -> {
+                            strangers[e.conversationId] = true
+                            updateBackground()
                         }
                         is P2PEvent.Path -> when {
                             e.mesh -> path[e.conversationId] = "mesh"
@@ -380,7 +389,9 @@ object AppGraph {
                     if (e is CentralEvent.State && e.state in setOf("synced", "connected")) launch { registerPush() }
                     if (e is CentralEvent.Error) errors.tryEmit(centralMessage(e.error))
                     if (e is CentralEvent.Room && e.kind == "typing") typing[e.conversationId] = System.currentTimeMillis() + 5_000
+                    if (e is CentralEvent.Room && e.kind == "presence") typing.remove(e.conversationId)
                     if (e is CentralEvent.Message && e.messageId != 0L && v.messages.get(e.messageId)?.direction == "in") {
+                        typing.remove(e.conversationId)
                         notifyIfBackground(e.conversationId, e.messageId)
                     }
                     changed()
@@ -417,6 +428,7 @@ object AppGraph {
         vault = null
         online.clear()
         waiting.clear()
+        strangers.clear()
         path.clear()
         drafts.clear()
         askBattery = false
@@ -442,19 +454,19 @@ object AppGraph {
         if (minutes > 0 && SystemClock.elapsedRealtime() - lastInteraction > minutes * 60_000L) lock()
     }
 
-    /** Поднять P2P-канал (по фразе или реконнект); ждём пира до 5 минут, отмена — [cancelConnect]. */
-    fun connectP2P(conversationId: Long, phrase: String?) {
+    /** Поднять P2P-канал; ждём пира до 5 минут, отмена — [cancelConnect]. */
+    fun connectP2P(conversationId: Long) {
         val p = p2p ?: return
         if (connectJobs[conversationId]?.isActive == true || p.hasSession(conversationId)) return
         waiting[conversationId] = System.currentTimeMillis() + P2P_WAIT_MS
         updateBackground()
         connectJobs[conversationId] = scope.launch {
             try {
-                if (phrase != null) p.startSession(phrase, P2P_WAIT_MS) else p.reconnect(conversationId, P2P_WAIT_MS)
+                p.reconnect(conversationId, P2P_WAIT_MS)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: IllegalStateException) {
-                errors.tryEmit(e.message ?: "не удалось выйти на связь") // нет сохранённой фразы
+            } catch (e: PhraseNeeded) {
+                // экран сам просит фразу
             } catch (e: Exception) {
                 // сетевые/PAKE-ошибки уже пришли событием P2PEvent.Error
             } finally {
@@ -501,9 +513,10 @@ object AppGraph {
     }
 
     fun p2pMessage(e: Throwable): String = when (e) {
-        is PakeException -> "Неверная фраза или перехват — канал разорван"
+        is PakeException -> "Вход не прошёл проверку. Попробуйте ещё раз"
         is PeerUnavailable -> "Собеседник не вышел на связь"
-        is RendezvousException -> "Сервер связи недоступен"
+        is RendezvousException -> "Нет связи с сервером"
+        is TransportException -> "Связь оборвалась. Попробуйте ещё раз"
         else -> e.message ?: e.javaClass.simpleName
     }
 

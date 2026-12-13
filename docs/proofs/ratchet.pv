@@ -1,0 +1,71 @@
+(* Смена ключей, раздел 7. Четыре сообщения: Алиса, Боб, Алиса, Боб.
+   После первого у Боба один раз украли всё состояние. Кривая взломана всё время.
+   Второе и третье сообщения потеряны, первое и четвёртое должны устоять.
+   Первое идёт через посредника, остальные противник только читает.
+   Один сеанс: с неограниченным числом ProVerif не завершается. Начальный ключ у каждого свой. *)
+(* ОЖИДАЕМ: true false false true *)
+free d2, d3, d4: channel [private].
+free m1, m2, m3, m4: bitstring [private].
+query attacker(m1).
+query attacker(m2).
+query attacker(m3).
+query attacker(m4).
+
+const lRk, lCk, lData: bitstring.
+fun k2b(key): bitstring [data].
+letfun kdfRk(rk: key, dh: point, ss: key, ctx: bitstring) = hkdf((rk, dh, ss), (lRk, ctx)).
+letfun kdfCk(rk: key, dh: point, ss: key, ctx: bitstring) = hkdf((rk, dh, ss), (lCk, ctx)).
+
+let Alice(rk0: key, Xb0: point, eb0: ekey) =
+  new a1: scalar; new da1: dkey; new r1: coins;
+  out(c, a1);
+  let ss1 = kemSs(eb0, r1) in
+  let h1 = (exp(base, a1), ekOf(da1), kemCt(eb0, r1)) in
+  let rk1 = kdfRk(rk0, exp(Xb0, a1), ss1, (h1, eb0)) in
+  let ck1 = kdfCk(rk0, exp(Xb0, a1), ss1, (h1, eb0)) in
+  out(c, (h1, aead(ck1, m1, (lData, h1))));
+
+  in(d2, (Xb1: point, eb1: ekey, ct2: bitstring));
+  let h2 = (Xb1, eb1, ct2) in
+  let rk2 = kdfRk(rk1, exp(Xb1, a1), decaps(da1, ct2), (h2, ekOf(da1))) in
+
+  new a3: scalar; new da3: dkey; new r3: coins;
+  out(c, a3);
+  let ss3 = kemSs(eb1, r3) in
+  let h3 = (exp(base, a3), ekOf(da3), kemCt(eb1, r3)) in
+  let ck3 = kdfCk(rk2, exp(Xb1, a3), ss3, (h3, eb1)) in
+  out(c, (h3, aead(ck3, m3, (lData, h3))));
+  out(d3, h3).
+
+let Bob(rk0: key, b0: scalar, db0: dkey) =
+  in(c, (h1: bitstring, x1: bitstring));
+  let (Xa1: point, ea1: ekey, ct1: bitstring) = h1 in
+  let ss1 = decaps(db0, ct1) in
+  let rk1 = kdfRk(rk0, exp(Xa1, b0), ss1, (h1, ekOf(db0))) in
+  let got: bitstring = open(kdfCk(rk0, exp(Xa1, b0), ss1, (h1, ekOf(db0))), x1, (lData, h1)) in
+
+  new b1: scalar; new db1: dkey; new r2: coins;
+  out(c, b1);
+  let ss2 = kemSs(ea1, r2) in
+  let h2 = (exp(base, b1), ekOf(db1), kemCt(ea1, r2)) in
+  let rk2 = kdfRk(rk1, exp(Xa1, b1), ss2, (h2, ea1)) in
+  let ck2 = kdfCk(rk1, exp(Xa1, b1), ss2, (h2, ea1)) in
+  out(c, (rk2, ck2, db1));
+  out(c, (h2, aead(ck2, m2, (lData, h2))));
+  out(d2, h2);
+
+  in(d3, (Xa3: point, ea3: ekey, ct3: bitstring));
+  let h3 = (Xa3, ea3, ct3) in
+  let rk3 = kdfRk(rk2, exp(Xa3, b1), decaps(db1, ct3), (h3, ekOf(db1))) in
+
+  new b4: scalar; new db4: dkey; new r4: coins;
+  out(c, b4);
+  let ss4 = kemSs(ea3, r4) in
+  let h4 = (exp(base, b4), ekOf(db4), kemCt(ea3, r4)) in
+  out(c, (h4, aead(kdfCk(rk3, exp(Xa3, b4), ss4, (h4, ea3)), m4, (lData, h4)))).
+
+process
+  new rk0: key; new b0: scalar; new db0: dkey;
+  out(c, b0);
+  out(c, (exp(base, b0), ekOf(db0)));
+  (Alice(rk0, exp(base, b0), ekOf(db0)) | Bob(rk0, b0, db0))

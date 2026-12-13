@@ -9,9 +9,7 @@ import kotlin.test.assertNull
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
-import ru.mobile.mys.crypto.generateX25519Keypair
-import ru.mobile.mys.crypto.ratchetInitBob
-import ru.mobile.mys.crypto.serializeState
+import ru.mobile.mys.crypto.Memory
 
 @RunWith(AndroidJUnit4::class)
 class VaultP2PStoreTest {
@@ -21,26 +19,30 @@ class VaultP2PStoreTest {
 
     @After fun tearDown() { vault.close(); Vault.wipe(dir); dir.delete() }
 
-    @Test fun conversationsAndPrs() {
-        val id = store.conversationFor(byteArrayOf(1, 2))
-        assertEquals(id, store.conversationFor(byteArrayOf(1, 2)))
-        assertNull(store.roomAndPrs(id))
-        store.setPrs(id, byteArrayOf(9))
-        val (room, prs) = store.roomAndPrs(id)!!
-        assertContentEquals(byteArrayOf(1, 2), room)
-        assertContentEquals(byteArrayOf(9), prs)
+    @Test fun channelAndMemory() {
+        val id = store.add(byteArrayOf(1, 2))
+        assertEquals(id, store.find(byteArrayOf(1, 2)))
+        assertNull(store.find(byteArrayOf(3)))
+        store.channel(id)!!.let { assertEquals(1, it.version); assertNull(it.prs) }
+        store.setChannel(id, byteArrayOf(3), byteArrayOf(9))
+        val c = store.channel(store.find(byteArrayOf(3))!!)!!
+        assertEquals(2, c.version)
+        assertContentEquals(byteArrayOf(9), c.prs)
         assertEquals("decentralized", vault.conversations.get(id)!!.mode)
+
+        assertNull(store.loadMemory(id).rs1)
+        store.saveMemory(id, Memory(byteArrayOf(1)))
+        store.saveMemory(id, Memory(byteArrayOf(2), byteArrayOf(1)))
+        assertContentEquals(byteArrayOf(2), store.loadMemory(id).rs1)
+        assertContentEquals(byteArrayOf(1), store.loadMemory(id).rs2)
     }
 
     @Test fun sessionStoreWritesVault() {
-        val id = store.conversationFor(byteArrayOf(3))
+        val id = store.add(byteArrayOf(3))
         val s = store.session(id)
-        val st = ratchetInitBob(ByteArray(32), generateX25519Keypair())
-        s.saveRatchet(st)
-        assertContentEquals(serializeState(st), serializeState(s.loadRatchet()!!))
         val out = s.addOutgoing("a".toByteArray(), "pending")
         s.setStatus(out, "sent")
-        val inId = s.receive("файл".toByteArray(), st, "file", "x.txt", "text/plain")
+        val inId = s.receive("файл".toByteArray(), "file", "x.txt", "text/plain")
         assertEquals(listOf("sent", "received"), vault.messages.list(id).map { it.status })
         assertEquals("x.txt", vault.messages.get(inId)!!.filename)
     }

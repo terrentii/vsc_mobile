@@ -1,0 +1,12 @@
+(* Кривая взломана во время связи, фраза известна противнику, но у сторон есть память. *)
+(* ОЖИДАЕМ: true true true true *)
+free prs: bitstring.
+free mem: key [private].
+query d: device, e: device, t: bitstring;
+  inj-event(AcceptI(d, t, true)) ==> (inj-event(RunR(e, t, true)) && d <> e).
+query d: device, e: device, t: bitstring;
+  inj-event(AcceptR(d, t, true)) ==> (inj-event(RunI(e, t, true)) && d <> e).
+query attacker(knownI).
+query attacker(knownR).
+process
+  Friends(prs, mem) | (!get curveKeys(y) in out(c, y))

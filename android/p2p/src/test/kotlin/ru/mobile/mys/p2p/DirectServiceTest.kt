@@ -1,11 +1,7 @@
 package ru.mobile.mys.p2p
 
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.ServerSocket
-import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.io.path.createTempDirectory
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,11 +11,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
- * Два Kotlin-сервиса через настоящий /p2p из vsc_web: сигналинг прямого канала
+ * Два Kotlin-сервиса через настоящий сервер встреч: сигналинг прямого канала
  * идёт настоящим E2E-путём, а «WebRTC» подменён in-memory парой.
  */
 class DirectServiceTest {
@@ -42,28 +37,16 @@ class DirectServiceTest {
     }
 
     @Test fun twoPeersUpgradeToDirectAndTalk() = runBlocking {
-        val python = System.getenv("VSC_WEB_PYTHON")
-        assumeTrue("нужен VSC_WEB_PYTHON", python != null)
-        val root = File(System.getProperty("mys.root"))
-        val tmp = createTempDirectory("mys-direct").toFile()
-        val port = ServerSocket(0).use { it.localPort }
-        val web = ProcessBuilder(python, "app.py").directory(root.resolve("../vsc_web").canonicalFile)
-            .redirectErrorStream(true).redirectOutput(tmp.resolve("web.log"))
-            .apply {
-                environment() += mapOf("PORT" to "$port", "DATABASE_URL" to "sqlite:///${tmp.resolve("w.db")}",
-                    "SECRET_KEY" to "x", "SESSION_TYPE" to "null", "ROOMS_DIR" to tmp.resolve("rooms").path)
-            }.start()
+        val log = File.createTempFile("mys-direct", ".log")
+        val (server, url) = Core.rendezvous(log)
         val hub = Hub()
         val (sa, sb) = MemoryStore() to MemoryStore()
-        val a = P2PService(sa, "ws://127.0.0.1:$port/p2p", ristretto, connectTimeoutMs = 30_000, directLinks = { FakeLink(hub) })
-        val b = P2PService(sb, "ws://127.0.0.1:$port/p2p", ristretto, connectTimeoutMs = 30_000, directLinks = { FakeLink(hub) })
+        val a = P2PService(sa, url, ristretto, connectTimeoutMs = 30_000, directLinks = { FakeLink(hub) })
+        val b = P2PService(sb, url, ristretto, connectTimeoutMs = 30_000, directLinks = { FakeLink(hub) })
         val paths = CopyOnWriteArrayList<Boolean>()
         val watcher = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         watcher.launch { a.events.collect { if (it is P2PEvent.Path) paths += it.direct } }
         try {
-            eventually(30_000) {
-                runCatching { (URI("http://127.0.0.1:$port/").toURL().openConnection() as HttpURLConnection).responseCode == 200 }.getOrDefault(false)
-            }
             val ca = async(Dispatchers.IO) { a.startSession("прямой канал") }
             val cb = async(Dispatchers.IO) { b.startSession("прямой канал") }
             val (ia, ib) = ca.await() to cb.await()
@@ -77,9 +60,9 @@ class DirectServiceTest {
             eventually { paths.contains(true) }
             assertTrue(a.isDirect(ia))
         } catch (e: Throwable) {
-            throw AssertionError("web.log:\n" + tmp.resolve("web.log").readText().takeLast(2000), e)
+            throw AssertionError("rendezvous:\n" + log.readText().takeLast(2000), e)
         } finally {
-            a.stop(); b.stop(); watcher.cancel(); web.destroy()
+            a.stop(); b.stop(); watcher.cancel(); server.destroy()
         }
     }
 }

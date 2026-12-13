@@ -1,42 +1,28 @@
-"""Тест-векторы крипто-ядра МЫС из эталонной реализации vsc_desktop.
+"""Примеры для Kotlin из Python-реализации: примитивы, кадры, файлы, mesh. Вход и переписка — core/tests/vectors.
 
 Все входы детерминированы (SHAKE-256 от меток), чтобы Kotlin-порт мог
-воспроизвести вычисления байт-в-байт. Запуск (из корня vsc_mobile, в nix develop):
+воспроизвести вычисления байт-в-байт. Запуск из корня репозитория:
 
-    ../vsc_desktop/.venv/bin/python tools/gen_vectors.py ../vsc_desktop/src \
-        > crypto/src/test/resources/vectors.json
+    python android/tools/gen_vectors.py core/src > android/crypto/src/test/resources/vectors.json
 """
 
 import hashlib
-import importlib
 import json
 import sys
 
 sys.path.insert(0, sys.argv[1])
 
-from mys_crypto import _ristretto, pake  # noqa: E402
-from mys_crypto import envelope as E  # noqa: E402
 from mys_crypto import primitives as P  # noqa: E402
-from mys_crypto import ratchet as R  # noqa: E402
-from mys_crypto import transform as T  # noqa: E402
-# Подмодули через importlib: __init__ пакета экспортирует функцию handshake,
-# которая перекрывает одноимённый подмодуль при `from … import handshake`.
-FT = importlib.import_module("mys_decentralized.filetransfer")
-HS = importlib.import_module("mys_decentralized.handshake")
-PR = importlib.import_module("mys_decentralized.protocol")
+from mys_decentralized import filetransfer as FT  # noqa: E402
+from mys_decentralized import protocol as PR  # noqa: E402
+from mys_mesh import packet as MP  # noqa: E402
+from mys_mesh import tags as MT  # noqa: E402
 
 H = bytes.hex
 
 
 def det(label: str, n: int = 32) -> bytes:
     return hashlib.shake_256(label.encode()).digest(n)
-
-
-def scalar(label: str) -> bytes:
-    """Скаляр < 2^252 < L — валиден для ristretto255 без редукции."""
-    s = bytearray(det(label))
-    s[31] &= 0x0F
-    return bytes(s)
 
 
 v: dict = {}
@@ -68,58 +54,8 @@ v["argon2id"] = [
     for t, m, p in [(1, 1024, 1), (3, 65536, 4)]
 ]
 
-tk = det("transform-key")
-v["transform"] = [
-    {"key": H(tk), "data": H(d), "enc": H(T.transform_encode(d, tk))}
-    for d in [b"", b"\x00", det("tdata", 1000)]
-]
-
-rk_in, dh_out = det("rk"), det("dh-out")
-rk1, ck1 = R.kdf_rk(rk_in, dh_out)
-v["kdf_rk"] = {"rk": H(rk_in), "dh_out": H(dh_out), "rk_out": H(rk1), "ck_out": H(ck1)}
-ck_in = det("ck")
-new_ck, mk = R.kdf_ck(ck_in)
-v["kdf_ck"] = {"ck": H(ck_in), "ck_out": H(new_ck), "mk": H(mk)}
-mkey, mnonce = R.derive_message_keys(mk)
-v["message_keys"] = {"mk": H(mk), "key": H(mkey), "nonce": H(mnonce)}
-
-# Детерминированная пара: Alice собрана вручную (ratchet_init_alice берёт случайный DH).
-sk = det("sk")
-bob_kp = P.x25519_keypair_from_seed(det("bob-dh"))
-alice_kp = P.x25519_keypair_from_seed(det("alice-dh"))
-rk, cks = R.kdf_rk(sk, P.x25519_shared(alice_kp[0], bob_kp[1]))
-alice = R.RatchetState(dhs=alice_kp, dhr=bob_kp[1], rk=rk, cks=cks, ckr=None,
-                       ns=0, nr=0, pn=0, mkskipped={})
-bob = R.ratchet_init_bob(sk, bob_kp)
-alice0, bob0 = R.serialize_state(alice), R.serialize_state(bob)
-tkey = E.derive_transform_key(sk)
-texts = [b"", "первое".encode(), "второе".encode(), "третье".encode()]  # b"" — prime-кадр
-blobs = [E.seal(alice, tkey, t) for t in texts]
-v["envelope"] = {
-    "sk": H(sk), "tk": H(tkey), "alice": H(alice0), "bob": H(bob0),
-    "alice_after": H(R.serialize_state(alice)),
-    "messages": [{"pt": H(t), "blob": H(b)} for t, b in zip(texts, blobs)],
-}
-# Bob открывает последнее первым — в состоянии появляются skipped-ключи для 0..2.
-assert E.open_(bob, tkey, blobs[3]) == texts[3]
-v["state_with_skipped"] = H(R.serialize_state(bob))
-
-prs, sid = det("prs"), det("sid", 16)
-ya, yb = scalar("cpace-a"), scalar("cpace-b")
-v["cpace"] = []
-for ci, ad in [(b"", b""), (b"ci", b"ad")]:
-    g = pake.cpace_generator(prs, sid, ci, ad)
-    Ya, Yb = _ristretto.scalarmult(ya, g), _ristretto.scalarmult(yb, g)
-    isk = pake.cpace_finish(pake.CPaceState(y=ya, Y=Ya, sid=sid), Yb)
-    assert isk == pake.cpace_finish(pake.CPaceState(y=yb, Y=Yb, sid=sid), Ya)
-    v["cpace"].append({"prs": H(prs), "sid": H(sid), "ci": H(ci), "ad": H(ad),
-                       "g": H(g), "ya": H(ya), "yb": H(yb), "Ya": H(Ya), "Yb": H(Yb),
-                       "isk": H(isk)})
-
-v["room_params"] = [
-    {"phrase": p, "room_id": H(r), "prs": H(s)}
-    for p in ["тестовая фраза", "  Тест ﬁ  ", "a"]
-    for r, s in [PR.derive_room_params(p)]
+v["legacy_rooms"] = [
+    {"phrase": p, "room_id": H(PR.legacy_room_id(p))} for p in ["тестовая фраза", "  Тест ﬁ  ", "a"]
 ]
 
 frames = {
@@ -127,11 +63,11 @@ frames = {
     "hello_empty": PR.Hello(det("room")),
     "pair_initiator": PR.Pair(PR.Role.INITIATOR),
     "pair_responder": PR.Pair(PR.Role.RESPONDER, [("10.0.0.1", 1)]),
-    "pake": PR.Pake(det("y")),
-    "pake_ad": PR.Pake(det("y"), b"ad"),
-    "confirm": PR.Confirm(det("mac")),
+    "hs1": PR.Hs1(det("hs1", 100)),
+    "hs2": PR.Hs2(det("hs2", 100)),
+    "hs3": PR.Hs3(det("hs3")),
     "data": PR.Data(det("sealed", 50)),
-    "relay": PR.Relay(PR.encode_message(PR.Pake(det("y")))),
+    "relay": PR.Relay(PR.encode_message(PR.Hs3(det("hs3")))),
     "punch": PR.Punch(),
     "punch_ack": PR.PunchAck(),
     "peer_left": PR.PeerLeft(),
@@ -148,19 +84,6 @@ chunk = FT.FileChunk(transfer_id=det("tid", 16), index=3, data=b"abc")
 v["file_chunk"] = {"hex": H(FT.encode_file_chunk(chunk)), "transfer_id": H(chunk.transfer_id),
                    "index": chunk.index, "data": H(chunk.data)}
 
-c0 = v["cpace"][0]
-isk = bytes.fromhex(c0["isk"])
-ya_pub, yb_pub = bytes.fromhex(c0["Ya"]), bytes.fromhex(c0["Yb"])
-v["handshake"] = {
-    "prs": c0["prs"], "sid": H(HS._derive_sid(bytes.fromhex(c0["prs"]))),
-    "isk": c0["isk"], "my_y": c0["Ya"], "peer_y": c0["Yb"],
-    "confirm_mac": H(HS._confirm_mac(isk, ya_pub, yb_pub)),
-    "sk": H(P.hkdf(isk, 32, b"", b"mys-ratchet-root")),
-    "bob_pub": H(P.x25519_keypair_from_seed(P.hkdf(isk, 32, b"", b"mys-ratchet-bob-dh"))[1]),
-}
-
-MT = importlib.import_module("mys_mesh.tags")
-MP = importlib.import_module("mys_mesh.packet")
 mesh_prs = det("mesh-prs")
 mesh_key = MT.tag_key(mesh_prs)
 mesh_packets = [

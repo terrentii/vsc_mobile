@@ -12,8 +12,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Test
+import ru.mobile.mys.crypto.Memory
 import ru.mobile.mys.p2p.Role
-import ru.mobile.mys.p2p.handshake
+import ru.mobile.mys.p2p.login
 
 class MeshNodeTest {
     private val prs = ByteArray(32) { it.toByte() }
@@ -43,11 +44,11 @@ class MeshNodeTest {
             assertEquals(setOf(MeshRole.INITIATOR, MeshRole.RESPONDER), setOf(a.first, b.first))
             val (ha, hb) = coroutineScope {
                 listOf(
-                    async { handshake(Adapter(a.second), prs, Role.valueOf(a.first.name), ristretto) },
-                    async { handshake(Adapter(b.second), prs, Role.valueOf(b.first.name), ristretto) },
+                    async { login(Adapter(a.second), prs, Role.valueOf(a.first.name), Memory(), mutableListOf(), ristretto) },
+                    async { login(Adapter(b.second), prs, Role.valueOf(b.first.name), Memory(), mutableListOf(), ristretto) },
                 ).awaitAll()
             }
-            assertEquals(ha.sk.hex(), hb.sk.hex())
+            assertEquals(ha.root.hex(), hb.root.hex())
             a.second.send("privet".toByteArray())
             assertEquals("privet", b.second.recv().decodeToString())
             b.second.send("otvet".toByteArray())

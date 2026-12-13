@@ -1,0 +1,28 @@
+(* Вход версии 1: обе стороны делают одно и то же. *)
+
+(* Код сортирует две точки, модель делает их порядок неважным. *)
+fun both(point, point): bitstring.
+equation forall a: point, b: point; both(a, b) = both(b, a).
+
+const lConfirm, lRoot: bitstring.
+type device.
+free A, B: device.
+
+event Run(device, bitstring).
+event Accept(device, bitstring).
+free msg: bitstring [private].
+table curveKeys(scalar).
+
+let Device(me: device, prs: bitstring) =
+  new y: scalar;
+  insert curveKeys(y);
+  let Y = exp(gen(prs), y) in
+  out(c, Y);
+  in(c, peer: point);
+  let isk = hkdf((both(Y, peer), exp(peer, y)), lRoot) in
+  let tag = mac(isk, (lConfirm, both(Y, peer))) in
+  event Run(me, tag);
+  out(c, tag);
+  in(c, =tag);
+  event Accept(me, tag);
+  out(c, aead(hkdf((isk, lRoot), lRoot), msg, lRoot)).

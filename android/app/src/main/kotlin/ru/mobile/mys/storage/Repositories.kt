@@ -3,14 +3,12 @@ package ru.mobile.mys.storage
 import android.database.Cursor
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import ru.mobile.mys.central.Extra
-import ru.mobile.mys.crypto.RatchetState
-import ru.mobile.mys.crypto.deserializeState
-import ru.mobile.mys.crypto.serializeState
+import ru.mobile.mys.crypto.Memory
 
 class Conversation(
     val id: Long, val mode: String, val roomId: ByteArray?, val title: String?,
     val createdAt: Long, val p2pPrs: ByteArray?, val pinned: Boolean = false,
-    val archived: Boolean = false,
+    val archived: Boolean = false, val p2pVersion: Int = 1,
 )
 
 /** У сообщений «Центра» в [body] текст, файлы лежат отдельно; у P2P файл лежит прямо в [body], а [kind] говорит какой. */
@@ -42,8 +40,8 @@ class SettingsRepo internal constructor(private val db: SQLiteDatabase) {
 }
 
 class ConversationsRepo internal constructor(private val db: SQLiteDatabase) {
-    private val cols = "SELECT id, mode, room_id, title, created_at, p2p_prs, pinned, archived FROM conversations"
-    private fun row(c: Cursor) = Conversation(c.getLong(0), c.getString(1), c.blobOrNull(2), c.stringOrNull(3), c.getLong(4), c.blobOrNull(5), c.getInt(6) != 0, c.getInt(7) != 0)
+    private val cols = "SELECT id, mode, room_id, title, created_at, p2p_prs, pinned, archived, p2p_version FROM conversations"
+    private fun row(c: Cursor) = Conversation(c.getLong(0), c.getString(1), c.blobOrNull(2), c.stringOrNull(3), c.getLong(4), c.blobOrNull(5), c.getInt(6) != 0, c.getInt(7) != 0, c.getInt(8))
 
     fun add(mode: String, roomId: ByteArray? = null, title: String? = null): Long = db.insertRow(
         "conversations", "mode" to mode, "room_id" to roomId, "title" to title,
@@ -59,7 +57,8 @@ class ConversationsRepo internal constructor(private val db: SQLiteDatabase) {
         if (mode == null) db.select("$cols ORDER BY id") { row(it) }
         else db.select("$cols WHERE mode=? ORDER BY id", mode) { row(it) }
 
-    fun setPrs(id: Long, prs: ByteArray) = db.execSQL("UPDATE conversations SET p2p_prs=? WHERE id=?", arrayOf(prs, id))
+    fun setChannel(id: Long, roomId: ByteArray, prs: ByteArray) =
+        db.execSQL("UPDATE conversations SET room_id=?, p2p_prs=?, p2p_version=2 WHERE id=?", arrayOf(roomId, prs, id))
 
     fun setPinned(id: Long, pinned: Boolean) = db.execSQL("UPDATE conversations SET pinned=? WHERE id=?", arrayOf(if (pinned) 1 else 0, id))
 
@@ -68,11 +67,11 @@ class ConversationsRepo internal constructor(private val db: SQLiteDatabase) {
 
     fun rename(id: Long, title: String) = db.execSQL("UPDATE conversations SET title=? WHERE id=?", arrayOf(title, id))
 
-    /** Беседа вместе с сообщениями и состоянием ratchet. */
+    /** Беседа вместе с сообщениями и памятью о собеседнике. */
     fun delete(id: Long) = db.tx {
         MessagesRepo(db).run { dropFiles(list(id)) }
         db.execSQL("DELETE FROM messages WHERE conversation_id=?", arrayOf(id))
-        db.execSQL("DELETE FROM ratchet_state WHERE conversation_id=?", arrayOf(id))
+        db.execSQL("DELETE FROM p2p_memory WHERE conversation_id=?", arrayOf(id))
         db.execSQL("DELETE FROM conversations WHERE id=?", arrayOf(id))
     }
 }
@@ -186,16 +185,12 @@ class MessagesRepo internal constructor(private val db: SQLiteDatabase) {
     fun deleteForConversation(conversationId: Long) = db.execSQL("DELETE FROM messages WHERE conversation_id=?", arrayOf(conversationId))
 }
 
-class RatchetRepo internal constructor(private val db: SQLiteDatabase) {
-    fun save(conversationId: Long, state: RatchetState) = db.execSQL(
-        "INSERT INTO ratchet_state(conversation_id, state_blob, updated_at) VALUES(?, ?, ?)" +
-            " ON CONFLICT(conversation_id) DO UPDATE SET state_blob=excluded.state_blob, updated_at=excluded.updated_at",
-        arrayOf(conversationId, serializeState(state), System.currentTimeMillis()),
-    )
+/** Секреты прошлых входов: по ним узнаём собеседника. */
+class PeerMemoryRepo internal constructor(private val db: SQLiteDatabase) {
+    fun load(conversationId: Long): Memory =
+        db.select("SELECT rs1, rs2 FROM p2p_memory WHERE conversation_id=?", conversationId) { Memory(it.getBlob(0), it.blobOrNull(1)) }
+            .firstOrNull() ?: Memory()
 
-    fun load(conversationId: Long): RatchetState? =
-        db.select("SELECT state_blob FROM ratchet_state WHERE conversation_id=?", conversationId) { deserializeState(it.getBlob(0)) }
-            .firstOrNull()
-
-    fun delete(conversationId: Long) = db.execSQL("DELETE FROM ratchet_state WHERE conversation_id=?", arrayOf(conversationId))
+    fun save(conversationId: Long, memory: Memory) =
+        db.execSQL("INSERT OR REPLACE INTO p2p_memory(conversation_id, rs1, rs2) VALUES(?, ?, ?)", arrayOf(conversationId, memory.rs1, memory.rs2))
 }

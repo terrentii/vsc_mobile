@@ -13,9 +13,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import ru.mobile.mys.crypto.generateX25519Keypair
-import ru.mobile.mys.crypto.ratchetInitBob
-import ru.mobile.mys.crypto.serializeState
+import ru.mobile.mys.crypto.Memory
 
 @RunWith(AndroidJUnit4::class)
 class VaultTest {
@@ -91,33 +89,40 @@ class VaultTest {
         open("новый".toByteArray(), now = 10_000_000).close()
     }
 
-    @Test fun receiveMessageStoresMessageAndRatchet() {
+    @Test fun version5KeepsChannelsAndDropsOldKeys() {
         create().use { v ->
-            val c = v.conversations.add("decentralized")
-            val st = ratchetInitBob(ByteArray(32), generateX25519Keypair())
-            val id = v.receiveMessage(c, "привет".toByteArray(), st)
-            val m = v.messages.get(id)!!
-            assertEquals("привет", m.body!!.decodeToString())
-            assertEquals(listOf("in", "received", "text"), listOf(m.direction, m.status, m.kind))
-            assertContentEquals(serializeState(st), serializeState(v.ratchet.load(c)!!))
+            // вернуть схему к версии 4, какой её оставило приложение 1.0.3
+            v.db.execSQL("DROP TABLE p2p_memory")
+            v.db.execSQL("ALTER TABLE conversations DROP COLUMN p2p_version")
+            v.db.execSQL("CREATE TABLE ratchet_state (conversation_id INTEGER PRIMARY KEY REFERENCES conversations(id), state_blob BLOB NOT NULL, updated_at INTEGER NOT NULL)")
+            v.db.version = 4
+            v.db.execSQL("INSERT INTO conversations(id, mode, room_id, p2p_prs, created_at) VALUES(7, 'decentralized', x'01', x'02', 0)")
+            v.db.execSQL("INSERT INTO ratchet_state VALUES(7, x'00', 0)")
+            v.messages.add(7, "in", "давнее".toByteArray(), "received")
+        }
+        open().use { v ->
+            assertEquals(1, v.conversations.get(7)!!.p2pVersion)
+            assertEquals("давнее", v.messages.list(7).single().body!!.decodeToString())
+            assertNull(v.peerMemory.load(7).rs1)
+            assertFailsWith<Exception> { v.db.execSQL("INSERT INTO ratchet_state VALUES(8, x'00', 0)") }
         }
     }
 
-    @Test fun messagesAndPrsAndDelete() {
+    @Test fun messagesAndChannelAndDelete() {
         create().use { v ->
             val c = v.conversations.add("decentralized", roomId = byteArrayOf(9))
-            v.conversations.setPrs(c, byteArrayOf(7, 7))
+            v.conversations.setChannel(c, byteArrayOf(9), byteArrayOf(7, 7))
             assertContentEquals(byteArrayOf(7, 7), v.conversations.get(c)!!.p2pPrs)
             val out = v.messages.add(c, "out", "a".toByteArray(), "pending")
             v.messages.add(c, "in", "файл".toByteArray(), "received", kind = "file", filename = "x.txt", mimeType = "text/plain")
             v.messages.setStatus(out, "sent")
             assertEquals(listOf("sent", "received"), v.messages.list(c).map { it.status })
             assertEquals("x.txt", v.messages.list(c)[1].filename)
-            v.ratchet.save(c, ratchetInitBob(ByteArray(32), generateX25519Keypair()))
+            v.peerMemory.save(c, Memory(byteArrayOf(1)))
             v.conversations.delete(c)
             assertNull(v.conversations.get(c))
             assertTrue(v.messages.list(c).isEmpty())
-            assertNull(v.ratchet.load(c))
+            assertNull(v.peerMemory.load(c).rs1)
         }
     }
 

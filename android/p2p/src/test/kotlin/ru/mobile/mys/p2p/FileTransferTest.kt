@@ -29,7 +29,7 @@ class FileTransferTest {
         validateMeta(ok)
         assertFailsWith<IllegalArgumentException> { validateMeta(FileMeta(ByteArray(16), 200_000, CHUNK_SIZE, 3, ByteArray(32), "a/b", "x")) }
         assertFailsWith<IllegalArgumentException> { validateMeta(FileMeta(ByteArray(16), MAX_FILE_SIZE + 1L, CHUNK_SIZE, 801, ByteArray(32), "a/b", "x")) }
-        assertEquals(listOf(65536, 65536, 65536, 3392), splitChunks(ByteArray(200_000)).map { it.size })
+        assertEquals(listOf(61440, 61440, 61440, 15680), splitChunks(ByteArray(200_000)).map { it.size })
         assertEquals("image", kindForFilename("Фото.JPG"))
         assertEquals("file", kindForFilename("notes"))
         assertFailsWith<TransportException> { decodeFileMeta(ByteArray(10)) }

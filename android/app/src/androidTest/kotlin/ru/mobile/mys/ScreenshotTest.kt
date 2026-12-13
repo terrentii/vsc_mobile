@@ -123,11 +123,22 @@ class ScreenshotTest {
             waitText("Алиса")
             Thread.sleep(800)
             shot("$n-p2p")
+            tap("Новый канал")
+            compose.onNodeWithText("ПРИДУМАТЬ ФРАЗУ").performClick()
+            Thread.sleep(500)
+            shot("$n-p2p-phrase")
+            back()
             compose.onNodeWithText("Алиса").performClick()
             waitText("Смотри")
             compose.onNodeWithTag("message").performTextReplacement("Сообщение в две\nстроки") // во втором проходе поле уже заполнено черновиком
             Thread.sleep(800)
             shot("$n-p2p-chat")
+            val conv = v.conversations.list(DECENTRALIZED).first { it.title == "Алиса" }.id
+            AppGraph.strangers[conv] = true
+            waitText("Не узнали собеседника")
+            Thread.sleep(500)
+            shot("$n-p2p-stranger")
+            AppGraph.strangers.remove(conv)
             compose.onNodeWithText("чертёж-узла.pdf").performTouchInput { longClick() }
             waitText("Сохранить")
             Thread.sleep(400)

@@ -1,0 +1,7 @@
+(* ОЖИДАЕМ: false true *)
+free prs: bitstring [private].
+query d: device, e: device, t: bitstring;
+  event(Accept(d, t)) ==> (event(Run(e, t)) && d <> e).
+query attacker(msg).
+process
+  (!Device(A, prs)) | (!Device(B, prs))

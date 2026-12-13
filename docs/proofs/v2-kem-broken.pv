@@ -1,0 +1,8 @@
+(* Трафик записан, позже взломан ML-KEM и узнана фраза, кривая держится. *)
+(* ОЖИДАЕМ: true true *)
+free prs: bitstring [private].
+query attacker(msgI) phase 1.
+query attacker(msgR) phase 1.
+process
+  Strangers(prs)
+  | (phase 1; out(c, prs); !get kemKeys(d) in out(c, d))

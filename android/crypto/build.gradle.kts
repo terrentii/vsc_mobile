@@ -14,4 +14,7 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
+// Общие с Python примеры
+sourceSets.test { resources.srcDir("../../core/tests/vectors") }
+
 tasks.test { useJUnit() }

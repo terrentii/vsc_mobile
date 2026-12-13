@@ -1,0 +1,11 @@
+(* Посредник без фразы. *)
+(* ОЖИДАЕМ: true true true true *)
+free prs: bitstring [private].
+query d: device, e: device, t: bitstring, k: bool;
+  inj-event(AcceptI(d, t, k)) ==> (inj-event(RunR(e, t, k)) && d <> e).
+query d: device, e: device, t: bitstring, k: bool;
+  inj-event(AcceptR(d, t, k)) ==> (inj-event(RunI(e, t, k)) && d <> e).
+query attacker(msgI).
+query attacker(msgR).
+process
+  Strangers(prs)

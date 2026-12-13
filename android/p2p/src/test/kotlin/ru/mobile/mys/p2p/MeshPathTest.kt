@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.Test
+import ru.mobile.mys.crypto.Memory
 import ru.mobile.mys.mesh.LinkCrypto
 import ru.mobile.mys.mesh.MemoryWire
 import ru.mobile.mys.mesh.MeshConfig
@@ -47,9 +48,9 @@ class MeshPathTest {
             val (x, y) = pa.await() to pb.await()
             assertTrue(x.mesh && y.mesh)
             assertEquals(setOf(Role.INITIATOR, Role.RESPONDER), setOf(x.role, y.role))
-            val hx = async { handshake(x.transport, prs, x.role, ristretto) }
-            val hy = async { handshake(y.transport, prs, y.role, ristretto) }
-            assertEquals(hx.await().sk.hex(), hy.await().sk.hex())
+            val hx = async { login(x.transport, prs, x.role, Memory(), mutableListOf(), ristretto) }
+            val hy = async { login(y.transport, prs, y.role, Memory(), mutableListOf(), ristretto) }
+            assertEquals(hx.await().root.hex(), hy.await().root.hex())
             assertTrue(hub.stats().getValue("relayed_bytes") > 0)
         } finally {
             nets.forEach { it.stop() }

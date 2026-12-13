@@ -16,7 +16,14 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
+import ru.mobile.mys.crypto.Entropy
+import ru.mobile.mys.crypto.MIN_OWN
+import ru.mobile.mys.crypto.Memory
+import ru.mobile.mys.crypto.Peer
+import ru.mobile.mys.crypto.PqRatchet
 import ru.mobile.mys.crypto.Ristretto
+import ru.mobile.mys.crypto.deriveChannel
+import ru.mobile.mys.crypto.normalizePhrase
 import ru.mobile.mys.mesh.MeshRole
 import ru.mobile.mys.mesh.tagKey
 
@@ -36,10 +43,18 @@ private const val NEAR_PAUSE_MS = 3_000L
 sealed interface P2PEvent {
     class Message(val conversationId: Long, val messageId: Long) : P2PEvent
     class State(val conversationId: Long, val connected: Boolean) : P2PEvent
+    /** Фраза верна, но собеседника не узнали: ждём [P2PService.acceptPeer] или [P2PService.stopSession]. */
+    class Stranger(val conversationId: Long) : P2PEvent
     class Error(val conversationId: Long?, val error: Throwable) : P2PEvent
     /** Путь канала сменился: прямой (WebRTC), через сервер или через mesh-сеть. */
     class Path(val conversationId: Long, val direct: Boolean, val mesh: Boolean = false) : P2PEvent
 }
+
+/** Придуманную человеком фразу такой длины легко подобрать. */
+class WeakPhrase : P2PException("фраза короче $MIN_OWN знаков")
+
+/** Канал с прежним шифрованием: без фразы на новое не перейти. */
+class PhraseNeeded : P2PException("для этого канала нужно ввести фразу")
 
 /**
  * Оркестратор P2P — порт mys_decentralized/service.py: rendezvous → relay →
@@ -63,6 +78,10 @@ class P2PService(
     private val roles = ConcurrentHashMap<Long, Role>()
     private val links = ConcurrentHashMap<Long, DirectLink>()
     private val nears = ConcurrentHashMap<Long, Job>()
+    /** Свои точки незаконченных входов: сам с собой телефон не связывается. */
+    private val own: MutableCollection<ByteArray> = ConcurrentHashMap.newKeySet()
+    private class Waiting(val memory: Memory, val begin: suspend () -> Unit, val role: Role, val link: DirectLink?)
+    private val unconfirmed = ConcurrentHashMap<Long, Waiting>()
     private val _events = MutableSharedFlow<P2PEvent>(extraBufferCapacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** Сообщения уже в хранилище — события лишь будят UI. */
@@ -74,24 +93,45 @@ class P2PService(
 
     fun isDirect(conversationId: Long) = sessions[conversationId]?.isDirect == true
 
-    /** Беседа по фразе без сети — сразу показать окно ожидания пира. */
-    fun resolveConversation(phrase: String): Long = store.conversationFor(deriveRoomParams(phrase).first)
-
-    /** Поднять канал по фразе; ждёт пира до [timeoutMs]. */
-    suspend fun startSession(phrase: String, timeoutMs: Long = connectTimeoutMs): Long {
-        val (roomId, prs) = deriveRoomParams(phrase)
-        val id = store.conversationFor(roomId)
-        store.setPrs(id, prs) // до сети: даже при таймауте канал реконнектится без фразы
-        connect(id, roomId, prs, timeoutMs)
+    /**
+     * Найти, перевести со старой версии или завести беседу по фразе, без сети. Считает долго:
+     * не из потока интерфейса. Бросает [WeakPhrase].
+     */
+    fun resolveConversation(phrase: String): Long {
+        val channel = deriveChannel(phrase)
+        val id = store.find(channel.roomId) ?: store.find(legacyRoomId(phrase)) ?: run {
+            if (normalizePhrase(phrase).decodeToString().let { it.codePointCount(0, it.length) } < MIN_OWN) throw WeakPhrase()
+            store.add(channel.roomId)
+        }
+        store.setChannel(id, channel.roomId, channel.prs)
         return id
     }
 
+    /** Перевести канал версии 1 на версию 2. false — это другая фраза. */
+    fun renew(conversationId: Long, phrase: String): Boolean {
+        if (store.channel(conversationId)?.roomId?.contentEquals(legacyRoomId(phrase)) != true) return false
+        deriveChannel(phrase).let { store.setChannel(conversationId, it.roomId, it.prs) }
+        return true
+    }
+
+    /** Поднять канал по фразе; ждёт пира до [timeoutMs]. */
+    suspend fun startSession(phrase: String, timeoutMs: Long = connectTimeoutMs): Long =
+        resolveConversation(phrase).also { reconnect(it, timeoutMs) }
+
     /** «Выйти на связь» без повторного ввода фразы. */
     suspend fun reconnect(conversationId: Long, timeoutMs: Long = connectTimeoutMs) {
-        val (roomId, prs) = store.roomAndPrs(conversationId) ?: throw IllegalStateException(
-            "для этого канала нет сохранённой фразы — откройте его заново через «+ Новый канал» с той же фразой",
-        )
-        connect(conversationId, roomId, prs, timeoutMs)
+        val c = store.channel(conversationId)
+        val prs = c?.prs?.takeIf { c.version >= 2 } ?: throw PhraseNeeded()
+        connect(conversationId, c.roomId, prs, timeoutMs)
+    }
+
+    /** Ответ «Продолжить» на [P2PEvent.Stranger]. */
+    suspend fun acceptPeer(conversationId: Long) {
+        val w = unconfirmed.remove(conversationId) ?: return
+        val session = session(conversationId)
+        store.saveMemory(conversationId, w.memory)
+        // У отвечающего среди ждущих сообщений может быть предложение прямого канала: сначала слушатель
+        if (w.role == Role.INITIATOR) { session.approve(); w.begin() } else { w.begin(); session.approve() }
     }
 
     suspend fun send(conversationId: Long, text: String) = session(conversationId).send(text)
@@ -101,6 +141,7 @@ class P2PService(
 
     suspend fun stopSession(conversationId: Long) {
         roles.remove(conversationId)
+        unconfirmed.remove(conversationId)?.link?.let { runCatching { it.close() } }
         nears.remove(conversationId)?.cancel()
         links.remove(conversationId)?.let { runCatching { it.close() } }
         sessions.remove(conversationId)?.let {
@@ -122,32 +163,46 @@ class P2PService(
         try {
             val p = pair(http, rendezvousUrl, mesh, roomId, prs, timeoutMs)
             transport = p.transport
-            val result = withTimeoutOrNull(handshakeTimeoutMs) { handshake(p.transport, prs, p.role, ristretto) }
-                ?: throw PakeException("собеседник не завершил хендшейк")
+            val result = withTimeoutOrNull(handshakeTimeoutMs) { login(p.transport, prs, p.role, store.loadMemory(id), own, ristretto) }
+                ?: throw PakeException("собеседник не завершил вход")
+            val known = result.peer != Peer.CHANGED
             // прямой WebRTC сигналит через relay-сервер — поверх mesh его не поднимаем
             val link = if (p.mesh) null else directLinks?.invoke()
-            val session = openSession(
-                store.session(id), p.transport, result.sk, result.ratchetState,
+            val session = Session(
+                p.transport, PqRatchet(result.root, result.xSeed, result.mSeed, p.role == Role.INITIATOR, Entropy(ristretto)), store.session(id),
                 onMessage = { mid -> _events.tryEmit(P2PEvent.Message(id, mid)) },
                 onDisconnect = { onDisconnect(id) },
                 onSignal = { json -> link?.onSignal(json) },
                 onDirectClosed = { pathOf(id) },
+                trusted = known,
             )
-            sessions[id] = session
             roles[id] = p.role
-            if (link != null) startDirect(id, session, p.role, link)
-            session.start(scope)
-            if (p.role == Role.INITIATOR) runCatching { session.sendPrime() } // best-effort
-            _events.tryEmit(P2PEvent.State(id, true))
-            if (p.mesh) _events.tryEmit(P2PEvent.Path(id, direct = false, mesh = true))
-            else if (mesh != null) {
-                nears[id] = scope.launch { seekNear(id, session, result.sk, mesh) }
-                if (sessions[id] !== session) nears.remove(id)?.cancel() // успела оборваться
+            val begin: suspend () -> Unit = { begin(id, session, p, link, result.near) }
+            if (!known) unconfirmed[id] = Waiting(result.memory, begin, p.role, link)
+            sessions[id] = session
+            if (known) {
+                store.saveMemory(id, result.memory)
+                begin()
+            } else {
+                _events.tryEmit(P2PEvent.Stranger(id)) // до старта: обрыв должен прийти после
+                session.start(scope)
             }
         } catch (e: Exception) {
             runCatching { transport?.close() }
             if (e !is CancellationException) _events.tryEmit(P2PEvent.Error(id, e))
             throw e
+        }
+    }
+
+    private suspend fun begin(id: Long, session: Session, p: Paired, link: DirectLink?, near: ByteArray) {
+        if (link != null) startDirect(id, session, p.role, link)
+        session.start(scope)
+        if (p.role == Role.INITIATOR) runCatching { session.sendPrime() } // best-effort
+        _events.tryEmit(P2PEvent.State(id, true))
+        if (p.mesh) _events.tryEmit(P2PEvent.Path(id, direct = false, mesh = true))
+        else if (mesh != null) {
+            nears[id] = scope.launch { seekNear(id, session, near, mesh) }
+            if (sessions[id] !== session) nears.remove(id)?.cancel() // успела оборваться
         }
     }
 
@@ -160,11 +215,11 @@ class P2PService(
      * Пока сессия жива, ищем собеседника рядом по радио: нашёлся — сообщения идут туда и
      * переживут пропажу интернета. Прежние версии рядом не ищут, с ними всё как раньше.
      */
-    private suspend fun seekNear(id: Long, session: Session, sk: ByteArray, mesh: ru.mobile.mys.mesh.MeshNode) {
+    private suspend fun seekNear(id: Long, session: Session, key: ByteArray, mesh: ru.mobile.mys.mesh.MeshNode) {
         while (sessions[id] === session) {
             try {
-                val (role, route) = mesh.find(tagKey(sk), NEAR_SEARCH_MS, near = true)
-                val t = NearTransport.open(MeshPathTransport(route), sk, role == MeshRole.INITIATOR, scope)
+                val (role, route) = mesh.find(tagKey(key), NEAR_SEARCH_MS, near = true)
+                val t = NearTransport.open(MeshPathTransport(route), key, role == MeshRole.INITIATOR, scope)
                 val job = session.attachNear(t)
                 pathOf(id)
                 job.join()
@@ -205,6 +260,7 @@ class P2PService(
     }
 
     private fun onDisconnect(id: Long) {
+        unconfirmed.remove(id)?.link?.let { runCatching { it.close() } }
         nears.remove(id)?.cancel()
         links.remove(id)?.let { runCatching { it.close() } }
         if (sessions.remove(id) != null) {

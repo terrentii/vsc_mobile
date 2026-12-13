@@ -1,0 +1,35 @@
+(* Алгоритмы считаются идеальными. Нулевые точки и длины сообщений не моделируются. *)
+
+channel c.
+
+type point.
+type scalar.
+type dkey.
+type ekey.
+type coins.
+type key.
+
+(* Точки CPace строятся на gen(фраза), точки X25519 на base. *)
+fun gen(bitstring): point.
+const base: point.
+fun exp(point, scalar): point.
+equation forall p: bitstring, x: scalar, y: scalar;
+  exp(exp(gen(p), x), y) = exp(exp(gen(p), y), x).
+equation forall x: scalar, y: scalar;
+  exp(exp(base, x), y) = exp(exp(base, y), x).
+
+(* ML-KEM: на чужой шифротекст Decaps отвечает случайным секретом, а не ошибкой. *)
+fun ekOf(dkey): ekey.
+fun kemCt(ekey, coins): bitstring.
+fun kemSs(ekey, coins): key.
+fun kemReject(dkey, bitstring): key.
+fun decaps(dkey, bitstring): key
+reduc forall d: dkey, r: coins; decaps(d, kemCt(ekOf(d), r)) = kemSs(ekOf(d), r)
+otherwise forall d: dkey, x: bitstring; decaps(d, x) = kemReject(d, x).
+
+fun hash(bitstring): bitstring.
+fun hkdf(bitstring, bitstring): key.
+fun mac(key, bitstring): bitstring.
+
+fun aead(key, bitstring, bitstring): bitstring.
+reduc forall k: key, m: bitstring, ad: bitstring; open(k, aead(k, m, ad), ad) = m.
